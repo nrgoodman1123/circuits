@@ -1,0 +1,146 @@
+# Circuit Simulator
+
+A small, dependency-free browser circuit simulator. Draw circuits on a snap-to-grid
+canvas with DC voltage/current sources, AC sine sources, resistors, capacitors, inductors,
+diodes, Zener diodes, LEDs, NPN/PNP transistors, NMOS/PMOS MOSFETs, grounds and net labels, then solve the DC operating point (shown live on
+the schematic), run a transient analysis and plot any voltage, current or expression over time, or
+run an AC sweep and get Bode plots (magnitude and phase) of any transfer function.
+
+## Running
+
+Open `index.html` in a browser — no build step, no server required.
+(Or serve the folder: `python3 -m http.server 8765` and visit http://localhost:8765.)
+
+## Using it
+
+| Action | How |
+| --- | --- |
+| Place a part | Pick it in the toolbar or type its shortcut, then click on the grid: `R` resistor, `C` capacitor, `L` inductor, `VDC` DC voltage, `VSIN` AC sine, `I` DC current, `NPN` / `PNP` transistors, `NMOS` / `PMOS` MOSFETs, `D` diode, `ZD` Zener, `E` LED, `G` ground, `T` label. Multi-letter shortcuts are typed in sequence; the hint bar shows what you've typed so far. |
+| Wire | `W`, then drag between points — or click to start, click to add corners; it ends on a terminal/wire, or press Esc / double-click. In Select mode you can also drag straight out of any terminal. |
+| Edit values | Select a part and just start typing a number (or double-click it): a small editor opens on the canvas; Enter applies, Esc cancels. Prefixes work: `4.7k`, `10u`, `2.2M`, `100n`. Transistors edit β, MOSFETs Vth and k, diodes/LEDs Vf, Zeners Vz this way; the AC source has amplitude then frequency (Tab/space between them). All parameters are also in the side panel, which has +/−, ↑/↓ and scroll stepping. |
+| Name nodes | `T` places a label; type its name. Every label with the same name is the same node (no wire needed) and the node uses that name in the results. A label named `GND` is ground. |
+| Move / select | Drag parts (attached wires follow), drag empty space for a box selection, Shift-click to add. |
+| Delete / rotate | `Del` / Ctrl/⌘+`R` |
+| Select / wire tools | `S` (or Esc) / `W` |
+| Pan / zoom | Right-drag or Space+drag; scroll wheel; `F` fits the view |
+| Undo / redo | Ctrl/⌘+Z, Ctrl/⌘+Shift+Z |
+| Simulate (DC) | **Run** (or Enter). Results update live as you edit; **Stop** returns to plain editing. |
+| Simulate (transient) | Choose **Transient (plots)** in the analysis menu (this stops any live DC run), list expressions in the plot panel, press **Run** (Enter, or Ctrl/⌘+Enter in the box). It solves once, plots, and stops. |
+| Simulate (AC sweep) | Choose **AC sweep (Bode plot)**, set the frequency range, list expressions such as `V(Vo) / V(Vin)`, press **Run**. Transient and AC keep separate expression lists and plots. |
+
+**DC operating point** — capacitors are open circuits and inductors short circuits. AC sine
+sources have no DC component, so they are 0 V (a short, or left open when in parallel with a DC
+source or inductor).
+
+**Transistors (NPN / PNP)** use the Ebers–Moll model and are solved with Newton–Raphson (with
+SPICE-style junction limiting, falling back to source stepping). Parameters: β (BF), reverse
+gain βR (BR), saturation current IS, and Early voltage VAF (0 = off). Selecting one shows its
+region (forward active / saturation / cutoff), V_BE, V_CE, I_C, I_B, I_E and actual β.
+
+**Diodes** use the Shockley model, specified the way datasheets do: forward voltage Vf at a
+test current If (side panel: If, emission coefficient N). **Zener diodes** add reverse
+breakdown: Vz (inline) at test current Izt, with an adjustable sharpness Nbv. **LEDs** are diodes
+with Vf ≈ 2 V at 10 mA; in DC mode they glow in their colour and are tagged ON when forward
+current exceeds the ON threshold, and appear dark / OFF otherwise (side panel: If, ON current,
+colour as a wavelength in nm, N). Selecting any diode shows whether it is forward biased,
+blocking, or (Zener) regulating in breakdown.
+
+**MOSFETs (NMOS / PMOS)** use the square-law (level-1) model: threshold Vth and k = µC_ox·W/L
+are edited inline, channel-length modulation λ in the side panel. The body is tied to the
+source; drain and source swap automatically if V_DS reverses. Selecting one shows its region
+(cutoff / triode / saturation), V_GS, V_DS, I_D and g_m. PMOS is drawn with its source on top.
+
+**Equivalent circuits.** The toggle at the top of the canvas (also in the Properties panel)
+switches between **Circuit**, **DC equivalent** and **AC equivalent**. Every part is redrawn as
+what it becomes, with values from the DC operating point:
+
+| Part | DC equivalent | AC (small-signal) equivalent |
+| --- | --- | --- |
+| Resistor | unchanged | unchanged |
+| Capacitor | open | short (mid-band) |
+| Inductor | short | open (mid-band) |
+| DC voltage / current source | itself | short (AC ground) / open |
+| AC sine source | short (0 V DC) | itself (vs) |
+| BJT | V_BE battery + β·I_B source (forward active), V_CE(sat) battery (saturation), open (cutoff) | **hybrid-π**: rπ = β/gm, gm·vπ, ro = V_A/I_C — or **T model**: re = α/gm, α·ie, ro |
+| MOSFET | gate open + I_D source (saturation), R_DS (triode), open (cutoff) | **hybrid-π**: gm·vgs, ro — or **T model**: 1/gm, gm·vgs, ro |
+| Diode / LED / Zener | **constant-voltage drop**: V_D battery (on), V_Z battery (breakdown), open (off) — or **ideal**: short / open | r_d = N·V_T/I_D (r_z in breakdown) — or ideal: short / open |
+
+Choose the model per part in the Properties panel's **Equivalent circuits** dropdown (saved with
+the circuit). The panel also lists each equivalent with its formula and computed value, e.g.
+`gm = I_C / V_T = 51.1 mS`, `rπ = β / gm = 1.96 kΩ`. In the DC view the live DC results still
+show; the AC view hides them (they are DC quantities).
+
+**Transient analysis** uses backward Euler with Newton–Raphson at every time step (so
+transistors work; a step that will not converge is automatically split into smaller ones). It
+starts either from the DC operating point (sine sources at 0 V) or from zero with sources
+switching on at t = 0. "Auto time settings" suggests a stop time and step from the circuit's
+RC / L/R / LC time constants and the sine periods.
+
+**AC sweep** sweeps frequency (logarithmic with N points per decade, or linear with N points)
+across a start–stop range. It first solves the DC operating point, linearises every transistor and
+diode around it (gm, rπ, g_ds, diode r_d), then solves the complex small-signal circuit at each
+frequency: R → 1/R, C → jωC, L → jωL. **Every AC sine source drives with its amplitude at 0°**
+(its own frequency setting is ignored); DC voltage sources are AC shorts and DC current sources AC
+opens. A complex expression is drawn as magnitude (dB or linear, solid) plus unwrapped phase
+(degrees, dashed) on a log-frequency axis; expressions that are already real — `db( )`, `mag( )`,
+`ph( )`, `re( )`, `im( )` — are drawn as single curves. Device capacitances aren't modelled, so
+transistor stages stay flat at high frequency.
+
+Plot expressions (one per line; `#` starts a comment):
+
+| Write | Meaning |
+| --- | --- |
+| `V(N1)`, `V(Vin)`, `v(vo)` | node voltage — auto names (N1, N2…) or label names, case-insensitive |
+| `V(a, b)` | V(a) − V(b) |
+| `I(R1)` | current through a part (from its first terminal to its second); collector current for transistors |
+| `Ib(Q1)`, `Ic(Q1)`, `Ie(Q1)` | BJT terminal currents |
+| `Id(M1)`, `Ig(M1)`, `Is(M1)` | MOSFET terminal currents |
+| `V(Vin) / V(Vo)`, `V(OUT) * I(R1)`, `(V(A) - V(B)) / 1k` | arithmetic: `+ − * / ^ ( )`, numbers with SI prefixes, `t` (time), `pi` |
+| `abs sqrt exp ln log10 db sin cos tan atan min max sgn` | functions (transient) |
+| `V(Vo) / V(Vin)`, `db(V(OUT))`, `ph(I(R1))`, `mag( )`, `re( )`, `im( )`, `conj( )` | AC: complex phasors and functions |
+| `f`, `w`, `j` — e.g. `1/(1 + j*f/1k)` | AC: frequency, angular frequency, imaginary unit (compare with a formula) |
+
+Traces are grouped into panels by unit (V, A, W, Ω, dimensionless…). Hover the plot to read
+values; the "Click to add" chips and the Properties panel's *Plot* buttons insert names for you.
+Auto node names (N1, N2…) can change when you edit the circuit — label the nodes you plot.
+
+Wires are colored by voltage (blue negative → gray 0 V → red positive), each node gets a
+voltage tag (labelled nodes show it at the label), and every part shows its current. Hover
+anything for exact values.
+
+Circuits autosave in the browser; **Export/Import** saves them as JSON (this app's lossless format).
+
+**Export SPICE** downloads `circuit.cir`, a standard SPICE netlist you can run in ngspice, LTspice,
+PSpice or Xyce. Labelled nodes keep their names (other nodes are N1, N2…, ground is 0). Parts map
+to SPICE as: R/C/L; `V … DC` and `I … DC`; the sine source as `V … DC 0 AC A SIN(0 A f)`; BJTs as
+`Q` with an `NPN`/`PNP` model (IS, BF, BR, VAF — the same equations); MOSFETs as `M d g s s` with a
+LEVEL=1 model (VTO, KP = k, LAMBDA; W = L); diodes, LEDs and Zeners as `D` with IS computed from
+"Vf at If", N, and BV/IBV/NBV for Zeners (SPICE's breakdown curve differs slightly in shape). The
+analysis line is `.op` (DC), `.tran step stop [UIC]` (transient; "Start from: Zero" → UIC) or
+`.ac dec|lin points fstart fstop` (AC), with the other two commented out. The schematic layout is embedded as a `*@circuit-sim`
+comment line for a future SPICE import.
+
+## Code layout
+
+```
+js/units.js        SI-prefix parsing/formatting, E12 stepping
+js/components.js   component registry: geometry, drawing, MNA stamps
+js/netlist.js      drawing → nodes (union-find over grid points), wire currents
+js/solver.js       MNA solver: DC operating point and transient (Newton–Raphson for transistors)
+js/expr.js         plot-expression parser/compiler: V(), I(), labels, arithmetic, functions
+js/plot.js         transient plot
+js/spice.js        SPICE netlist (.cir) export
+js/equivalents.js  DC / AC equivalent-circuit models, drawings and formulas
+js/editor.js       canvas editor + result rendering
+js/examples.js     example circuits
+js/app.js          UI glue
+```
+
+### How the AC analysis is built
+
+- `solver.acSweep()` solves the DC operating point, then for each frequency builds a complex MNA
+  system (`ComplexMNA`) and solves it with complex Gaussian elimination (`solveComplex`).
+- Every part has `stampAC(sys, el, ω, state)` and `currentsAC(...)` in `components.js`; nonlinear
+  parts linearise around their converged DC state.
+- `expr.compileAC()` evaluates plot expressions with complex arithmetic; `plot.js` draws the
+  log-frequency axis and the dB / degree panels.

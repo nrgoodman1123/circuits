@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Circuit Simulator</title>
+  <script>
+    // Load the stylesheet (and, at the end of <body>, the scripts) with a unique ?v= stamp so the
+    // browser can never reuse an old cached copy after the code changes.
+    window.CS_BUILD = Date.now();
+    document.write('<link rel="stylesheet" href="css/style.css?v=' + window.CS_BUILD + '">');
+  </script>
+  <noscript><link rel="stylesheet" href="css/style.css"></noscript>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12h4l2-5 3 10 3-10 3 10 2-5h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Circuit Simulator
+    </div>
+    <div class="group">
+      <button id="btn-new" title="Start a new empty circuit">New</button>
+      <select id="examples" title="Load an example circuit">
+        <option value="">Examples…</option>
+      </select>
+      <button id="btn-import" title="Load a circuit from a JSON file">Import</button>
+      <button id="btn-export" title="Download this circuit as JSON (this app's own format)">Export</button>
+      <button id="btn-spice" title="Download a SPICE netlist (.cir) for ngspice, LTspice, PSpice…">Export SPICE</button>
+      <input type="file" id="file-input" accept=".json,application/json" hidden>
+    </div>
+    <div class="group">
+      <button id="btn-undo" title="Undo (Ctrl/⌘+Z)">Undo</button>
+      <button id="btn-redo" title="Redo (Ctrl/⌘+Shift+Z)">Redo</button>
+      <button id="btn-fit" title="Fit circuit to view (F)">Fit</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="group">
+      <select id="analysis" title="Analysis type">
+        <option value="dc">DC operating point</option>
+        <option value="tran">Transient (plots)</option>
+        <option value="ac">AC sweep (Bode plot)</option>
+      </select>
+      <button id="btn-run" class="primary" title="Run / stop simulation (Enter)">▶ Run</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <nav class="toolbar" id="toolbar" aria-label="Tools"></nav>
+
+    <div class="center">
+      <div class="canvas-wrap">
+        <canvas id="canvas" aria-label="Circuit schematic"></canvas>
+        <div class="view-bar">
+          <div class="seg" id="view-toggle" role="group" aria-label="Circuit view">
+            <button data-view="circuit" class="active" title="The circuit as drawn">Circuit</button>
+            <button data-view="dc" title="DC equivalent: capacitors open, inductors shorted, sine sources 0 V, transistors and diodes as DC models">DC equivalent</button>
+            <button data-view="ac" title="AC small-signal equivalent: capacitors shorted, inductors open, DC sources to AC ground/open, transistors and diodes as small-signal models">AC equivalent</button>
+          </div>
+          <div id="eq-note" class="eq-note" hidden></div>
+        </div>
+        <div id="tooltip" class="tooltip" hidden></div>
+        <div id="hint" class="hint"></div>
+      </div>
+      <div class="tran-panel" id="tran-panel" hidden>
+        <div class="tran-side">
+          <div class="tran-head">
+            <b>Plot expressions</b>
+            <span class="muted small">one per line</span>
+          </div>
+          <textarea id="tran-exprs" spellcheck="false" autocomplete="off" placeholder="V(OUT)&#10;I(R1)&#10;V(Vin) / V(Vo)"></textarea>
+          <div id="expr-errors" class="expr-errors"></div>
+          <div class="expr-names small"><span class="muted">Click to add:</span> <span id="expr-names"></span></div>
+          <details class="expr-help small">
+            <summary>Syntax</summary>
+            <div><code>V(node)</code> voltage — a label name or N1, N2…; <code>V(a,b)</code> = V(a) − V(b)</div>
+            <div><code>I(part)</code> current through R1, C1, D1, V1… (collector / drain current for transistors); <code>Ib(Q1)</code>, <code>Ie(Q1)</code>, <code>Id(M1)</code>, <code>Ig(M1)</code>, <code>Is(M1)</code></div>
+            <div><code>+ − * / ^ ( )</code>, numbers like <code>4.7k</code>, <code>t</code> (time), <code>pi</code></div>
+            <div><code>abs sqrt exp ln log10 db sin cos min max</code></div>
+            <div><b>AC sweep:</b> values are complex phasors. <code>V(Vo)/V(Vin)</code> plots gain (magnitude) and phase; <code>db( )</code>, <code>mag( )</code>, <code>ph( )</code>, <code>re( )</code>, <code>im( )</code> give single real curves; <code>f</code> = frequency, <code>j</code> = √−1 (e.g. <code>1/(1+j*f/1k)</code>)</div>
+          </details>
+        </div>
+        <div class="plot-wrap">
+          <canvas id="plot"></canvas>
+          <div id="plot-empty" class="plot-empty">Write expressions on the left, then press <b>Run</b> (Enter or Ctrl/⌘+Enter).</div>
+          <div id="plot-stale" class="plot-stale" hidden>Circuit changed since this run — press Run to update.</div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <section class="card">
+        <h3>Simulation</h3>
+        <p id="dc-note" class="muted small">DC steady state: capacitors act as open circuits, inductors as short circuits, and AC sine sources contribute 0 V. Diodes and transistors are solved with Newton–Raphson; LEDs light up when forward biased.</p>
+        <div id="tran-settings" hidden>
+          <div class="grid2">
+            <label class="field"><span>Stop time</span><div class="value-row"><input id="t-stop" type="text" value="5m" spellcheck="false"><span class="unit">s</span></div></label>
+            <label class="field"><span>Time step</span><div class="value-row"><input id="t-step" type="text" value="5u" spellcheck="false"><span class="unit">s</span></div></label>
+          </div>
+          <label class="field"><span>Start from</span>
+            <select id="t-start">
+              <option value="op">DC operating point (steady state)</option>
+              <option value="zero">Zero — sources switch on at t = 0</option>
+            </select>
+          </label>
+          <div class="btn-row"><button id="btn-auto" title="Pick stop time and step from the circuit's time constants and sine periods">Auto time settings</button></div>
+        </div>
+        <div id="ac-settings" hidden>
+          <div class="grid2">
+            <label class="field"><span>Start frequency</span><div class="value-row"><input id="ac-fstart" type="text" value="10" spellcheck="false"><span class="unit">Hz</span></div></label>
+            <label class="field"><span>Stop frequency</span><div class="value-row"><input id="ac-fstop" type="text" value="1Meg" spellcheck="false"><span class="unit">Hz</span></div></label>
+            <label class="field"><span>Sweep</span>
+              <select id="ac-sweep"><option value="dec">Logarithmic</option><option value="lin">Linear</option></select>
+            </label>
+            <label class="field"><span id="ac-points-label">Points / decade</span><input id="ac-points" type="text" value="50" spellcheck="false"></label>
+          </div>
+          <label class="field"><span>Magnitude</span>
+            <select id="ac-mag"><option value="db">dB (20·log₁₀)</option><option value="lin">Linear</option></select>
+          </label>
+          <p class="muted small">Every AC sine source drives the circuit with its amplitude at 0° while the frequency is swept (its own frequency setting is ignored). Transistors and diodes are linearised at the DC operating point; DC sources act as AC shorts (voltage) or opens (current).</p>
+        </div>
+        <div class="checks" id="dc-display">
+          <label><input type="checkbox" id="show-voltages" checked> Voltages</label>
+          <label><input type="checkbox" id="show-currents" checked> Currents</label>
+          <label><input type="checkbox" id="show-labels" checked> Part labels</label>
+        </div>
+        <div class="legend" id="dc-legend" aria-hidden="true">
+          <span>− V</span><i class="ramp"></i><span>+ V</span>
+        </div>
+      </section>
+      <section class="card">
+        <h3>Properties</h3>
+        <div id="props"></div>
+      </section>
+      <section class="card">
+        <h3>Results</h3>
+        <div id="results"></div>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span id="status-msg"></span>
+    <span class="muted keys">Parts: R C L VDC VSIN I NPN PNP NMOS PMOS D ZD E(LED) G · T: label · W: wire · type a number to set value · Ctrl/⌘+R: rotate · Del: delete · Enter: run · Scroll: zoom · Right-drag: pan</span>
+  </footer>
+
+  <script>
+    ['units', 'components', 'solver', 'netlist', 'equivalents', 'editor', 'expr', 'plot', 'spice', 'examples', 'app'].forEach(function (name) {
+      var s = document.createElement('script');
+      s.src = 'js/' + name + '.js?v=' + window.CS_BUILD;
+      s.async = false; // keep execution order
+      document.body.appendChild(s);
+    });
+  </script>
+</body>
+</html>
