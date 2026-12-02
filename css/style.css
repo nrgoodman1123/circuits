@@ -313,16 +313,14 @@ input.invalid { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in 
 /* ---------- status bar ---------- */
 .statusbar {
   display: flex;
-  justify-content: space-between;
   gap: 16px;
   padding: 5px 12px;
   background: var(--panel);
   border-top: 1px solid var(--border);
   font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
 }
-#status-msg { overflow: hidden; text-overflow: ellipsis; }
+/* The whole bar is for messages: long errors wrap (up to 3 lines, then scroll) instead of being cut off. */
+#status-msg { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; max-height: 4.5em; overflow-y: auto; }
 .status-ok { color: var(--ok); }
 .status-error { color: var(--danger); }
 .status-warn { color: var(--warn); }
@@ -333,7 +331,6 @@ input.invalid { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in 
   body { overflow: auto; grid-template-rows: auto auto auto; }
   .main { grid-template-columns: 116px minmax(0, 1fr); grid-template-rows: 70vh auto; }
   .sidebar { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); }
-  .keys { display: none; }
 }
 
 /* ---------- resize handles (js/layout.js) ---------- */
@@ -363,3 +360,23 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; }
 .plot-tip { position: absolute; top: 100%; right: 0; margin-top: 3px; white-space: nowrap; font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; pointer-events: none; }
 .plot-tip:empty { display: none; }
 .plot-text-input { position: absolute; z-index: 6; width: 230px; padding: 3px 6px; font-size: 13px; border: 1px solid var(--accent); border-radius: 4px; background: var(--input); box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+
+/* ---------- plot title / axes editor (js/plot.js) ---------- */
+.plot-tools .plot-axes { padding: 2px 9px; font-size: 12px; background: var(--panel); }
+.plot-tools .plot-axes.active { border-color: var(--accent); color: var(--accent); }
+.plot-axes-box { position: absolute; z-index: 7; top: 34px; right: 16px; width: 300px; max-height: calc(100% - 42px); overflow-y: auto; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.22); font-size: 12px; }
+.plot-axes-box[hidden] { display: none; }
+.plot-axes-box .pa-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.plot-axes-box .pa-close { border: none; background: none; font-size: 18px; line-height: 1; padding: 0 4px; color: var(--muted); }
+.plot-axes-box label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.plot-axes-box input:not([type]) , .plot-axes-box input[type="text"] { width: 100%; box-sizing: border-box; padding: 3px 6px; color: var(--text); background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
+.plot-axes-box input.invalid { border-color: var(--danger); }
+.plot-axes-box .pa-wide { margin-bottom: 6px; }
+.plot-axes-box fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 8px 0 0; padding: 4px 8px 8px; }
+.plot-axes-box legend { padding: 0 4px; color: var(--text); font-weight: 600; }
+.plot-axes-box .pa-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: end; }
+.plot-axes-box .pa-unit { display: flex; align-items: center; gap: 3px; }
+.plot-axes-box .pa-unit i { font-style: normal; min-width: 10px; color: var(--muted); }
+.plot-axes-box .pa-check { flex-direction: row; align-items: center; gap: 4px; padding-bottom: 4px; color: var(--text); }
+.plot-axes-box .pa-note { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
+.plot-axes-box .pa-foot { display: flex; justify-content: space-between; margin-top: 10px; }

@@ -107,6 +107,8 @@
       this.panels = [];
       this.mode = 'read';
       this.notes = new Map(); // plot kind → annotations
+      this.settings = new Map(); // plot kind → title, axis labels and scales (see cfg)
+      this.xLog = false; this.xa = 0; this.xb = 1; // current x view (set in computeView)
       this.key = 'default';
       this.sel = null;
       this.drag = null;
@@ -163,29 +165,52 @@
       this.toolbar.hidden = !(xs && xs.length > 1 && traces.length);
       this.updateTools();
       this.draw();
+      if (this.axesBox && !this.axesBox.hidden) { if (this.toolbar.hidden) this.closeAxes(); else this.buildAxesForm(); }
     }
 
     clear() { this.setData(null, []); }
 
     // x ↔ pixel mapping (linear or log10)
     xMap(x0, w) {
-      const xs = this.xs, n = xs.length;
-      if (this.opts.log) {
-        const a = Math.log10(xs[0]), b = Math.log10(xs[n - 1]);
+      if (this.xLog) {
+        const a = Math.log10(this.xa), b = Math.log10(this.xb);
         return (x) => x0 + ((Math.log10(x) - a) / (b - a || 1)) * w;
       }
-      const a = xs[0], b = xs[n - 1];
+      const a = this.xa, b = this.xb;
       return (x) => x0 + ((x - a) / (b - a || 1)) * w;
     }
 
-    /** x value under pixel column px (clamped to the data range unless asked not to). */
+    /** Settings of the current plot kind; blank / null fields mean "automatic". */
+    get cfg() {
+      if (!this.settings.has(this.key)) {
+        this.settings.set(this.key, { title: '', xLabel: '', xMin: null, xMax: null, xLog: null, y: {} });
+      }
+      return this.settings.get(this.key);
+    }
+    yCfg(unit) {
+      const y = this.cfg.y;
+      if (!y[unit]) y[unit] = { label: '', min: null, max: null, log: false };
+      return y[unit];
+    }
+
+    /** x range and scale actually shown: the user's settings where valid, else the data's. */
+    computeView() {
+      const xs = this.xs, n = xs.length, c = this.cfg;
+      const canLog = xs[0] > 0;
+      this.xLog = canLog && (c.xLog == null ? !!this.opts.log : c.xLog);
+      let a = Number.isFinite(c.xMin) ? c.xMin : xs[0];
+      let b = Number.isFinite(c.xMax) ? c.xMax : xs[n - 1];
+      if (!(b > a) || (this.xLog && a <= 0)) { a = xs[0]; b = xs[n - 1]; }
+      this.xa = a; this.xb = b;
+      if (this.xLog && this.xa <= 0) this.xLog = false;
+    }
+
+    /** x value under pixel column px (clamped to the shown x range unless asked not to). */
     xAt(px, unclamped = false) {
-      const xs = this.xs, n = xs.length;
       let frac = (px - this.ML) / (this.W - this.ML - this.MR);
       if (!unclamped) frac = Math.max(0, Math.min(1, frac));
-      return this.opts.log
-        ? Math.pow(10, Math.log10(xs[0]) + frac * (Math.log10(xs[n - 1]) - Math.log10(xs[0])))
-        : xs[0] + frac * (xs[n - 1] - xs[0]);
+      if (this.xLog) return Math.pow(10, Math.log10(this.xa) + frac * (Math.log10(this.xb) - Math.log10(this.xa)));
+      return this.xa + frac * (this.xb - this.xa);
     }
 
     /** Index of the sample closest to x (xs is monotonic increasing). */
@@ -193,7 +218,7 @@
       const xs = this.xs, n = xs.length;
       let lo = 0, hi = n - 1;
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid] < target) lo = mid; else hi = mid; }
-      const d = (i) => (this.opts.log ? Math.abs(Math.log(xs[i] / target)) : Math.abs(xs[i] - target));
+      const d = (i) => (this.xLog ? Math.abs(Math.log(xs[i] / target)) : Math.abs(xs[i] - target));
       return d(lo) <= d(hi) ? lo : hi;
     }
 
@@ -217,14 +242,15 @@
         '<button data-mode="slope" title="Click a curve to label its slope (derivative) at that point, with units">↗ Slope</button>' +
         '<button data-mode="text" title="Click anywhere on the plot to type a text label">T Text</button>' +
         '</div>' +
+        '<button class="plot-axes" title="Plot title, axis labels and scales (or double-click the title or an axis)">Axes</button>' +
         '<button class="plot-clear" title="Remove every label from this plot">Clear</button>';
       bar.addEventListener('pointerdown', (e) => e.stopPropagation());
       bar.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         if (!b) return;
-        if (b.dataset.mode) this.setMode(b.dataset.mode);
-        else this.clearNotes();
-        this.canvas.focus();
+        if (b.dataset.mode) { this.setMode(b.dataset.mode); this.canvas.focus(); }
+        else if (b.classList.contains('plot-axes')) this.toggleAxes();
+        else { this.clearNotes(); this.canvas.focus(); }
       });
       wrap.appendChild(bar);
       this.toolbar = bar;
@@ -243,7 +269,97 @@
       inp.addEventListener('blur', () => this.commitText());
       wrap.appendChild(inp);
       this.textInput = inp;
+
+      const box = document.createElement('div');
+      box.className = 'plot-axes-box';
+      box.hidden = true;
+      box.addEventListener('pointerdown', (e) => e.stopPropagation());
+      box.addEventListener('keydown', (e) => {
+        e.stopPropagation(); // keep Enter / letters away from the run key and part shortcuts
+        if (e.key === 'Escape' || (e.key === 'Enter' && e.target.type !== 'checkbox')) { e.preventDefault(); this.closeAxes(); }
+      });
+      box.addEventListener('input', (e) => this.onAxesInput(e.target));
+      box.addEventListener('change', (e) => this.onAxesInput(e.target));
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.classList.contains('pa-reset')) { this.settings.delete(this.key); this.draw(); this.buildAxesForm(); }
+        else this.closeAxes();
+      });
+      wrap.appendChild(box);
+      this.axesBox = box;
       this.updateTools();
+    }
+
+    // ---------------------------------------------------------------- title / axes editor
+    toggleAxes(focusKey) {
+      if (!this.axesBox.hidden && !focusKey) { this.closeAxes(); return; }
+      this.buildAxesForm();
+      this.axesBox.hidden = false;
+      this.toolbar.querySelector('.plot-axes').classList.add('active');
+      const f = this.axesBox.querySelector(`[data-k="${focusKey || 'title'}"]`);
+      if (f) { f.focus(); if (f.select) f.select(); }
+    }
+
+    closeAxes() {
+      if (!this.axesBox || this.axesBox.hidden) return;
+      this.axesBox.hidden = true;
+      this.toolbar.querySelector('.plot-axes').classList.remove('active');
+      this.canvas.focus({ preventScroll: true });
+    }
+
+    buildAxesForm() {
+      if (!this.xs) return;
+      const c = this.cfg, esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const num = (v, unit) => (Number.isFinite(v) ? esc(formatSI(v, '', 4).replace(/\s+/g, '')) : '');
+      const sym = this.opts.symbol, xu = this.opts.unit;
+      const xName = sym === 't' ? `Time (${xu})` : sym === 'f' ? `Frequency (${xu})` : `${sym} (${xu})`;
+      const Y_NAMES = { V: 'Voltage', A: 'Current', dB: 'Gain', '°': 'Phase', Ω: 'Impedance', W: 'Power', '': 'Value' };
+      const yName = (u) => `${Y_NAMES[u] || 'Value'}${u ? ` (${u})` : ''}`;
+      const range = (prefix, unit, min, max, logKey, logOn, logOk, logTip) => `
+        <div class="pa-row">
+          <label>Min<span class="pa-unit"><input data-k="${prefix}Min" data-u="${esc(unit)}" value="${num(min)}" placeholder="auto"><i>${esc(unit)}</i></span></label>
+          <label>Max<span class="pa-unit"><input data-k="${prefix}Max" data-u="${esc(unit)}" value="${num(max)}" placeholder="auto"><i>${esc(unit)}</i></span></label>
+          <label class="pa-check" title="${logTip}"><input type="checkbox" data-k="${logKey}" data-u="${esc(unit)}" ${logOn ? 'checked' : ''} ${logOk ? '' : 'disabled'}> Log</label>
+        </div>`;
+      let html = `
+        <div class="pa-head"><b>Title &amp; axes</b><button class="pa-close" title="Close (Esc)">×</button></div>
+        <label class="pa-wide">Plot title<input data-k="title" value="${esc(c.title)}" placeholder="e.g. RC low-pass step response"></label>
+        <fieldset><legend>x axis</legend>
+          <label class="pa-wide">Label<input data-k="xLabel" value="${esc(c.xLabel)}" placeholder="${esc(xName)}"></label>
+          ${range('x', xu, c.xMin, c.xMax, 'xLog', this.xLog, this.xs[0] > 0, this.xs[0] > 0 ? 'Logarithmic x axis' : 'Needs x values above 0')}
+        </fieldset>`;
+      for (const p of this.panels) {
+        const y = c.y[p.unit] || {};
+        html += `
+        <fieldset><legend>y axis — ${esc(yName(p.unit))}</legend>
+          <label class="pa-wide">Label<input data-k="yLabel" data-u="${esc(p.unit)}" value="${esc(y.label)}" placeholder="${esc(yName(p.unit))}"></label>
+          ${range('y', p.unit, y.min, y.max, 'yLog', !!y.log, true, 'Logarithmic y axis (values ≤ 0 are not drawn)')}
+        </fieldset>`;
+      }
+      html += `<p class="pa-note">Leave Min / Max empty for automatic. Numbers take SI prefixes: 2m, 10k, 1Meg.</p>
+        <div class="pa-foot"><button class="pa-reset" title="Clear the title and labels and return every axis to automatic">Reset all</button><button class="pa-done primary">Done</button></div>`;
+      this.axesBox.innerHTML = html;
+    }
+
+    onAxesInput(el) {
+      const k = el.dataset && el.dataset.k;
+      if (!k) return;
+      const c = this.cfg, u = el.dataset.u;
+      if (k === 'title' || k === 'xLabel') c[k] = el.value.trim();
+      else if (k === 'yLabel') this.yCfg(u).label = el.value.trim();
+      else if (k === 'xLog') c.xLog = el.checked;
+      else if (k === 'yLog') this.yCfg(u).log = el.checked;
+      else {
+        const txt = el.value.trim(), v = txt ? CS.units.parseSI(txt) : null;
+        const bad = txt !== '' && !Number.isFinite(v);
+        el.classList.toggle('invalid', bad);
+        el.title = bad ? 'Not a number — use e.g. 2.5, 10m, 4.7k' : '';
+        const val = bad ? null : v;
+        if (k === 'xMin') c.xMin = val; else if (k === 'xMax') c.xMax = val;
+        else if (k === 'yMin') this.yCfg(u).min = val; else if (k === 'yMax') this.yCfg(u).max = val;
+      }
+      this.draw();
     }
 
     setMode(mode) {
@@ -399,10 +515,24 @@
     }
 
     onDblClick(e) {
-      const hit = this.hitTest(this.local(e));
+      const p = this.local(e);
+      const hit = this.hitTest(p);
       if (hit && hit.ann.kind === 'text') {
         const panel = this.panels.find((q) => q.unit === hit.ann.unit);
         if (panel) this.openText({ x: hit.ann._px, y: hit.ann._py }, panel, hit.ann);
+        return;
+      }
+      if (hit || !this.panels.length) return;
+      // double-click outside the plot area: edit what is there
+      const last = this.panels[this.panels.length - 1];
+      if (p.y < this.panels[0].y0) this.toggleAxes('title');
+      else if (p.y > last.y0 + last.h) this.toggleAxes('xLabel');
+      else if (p.x < this.ML) {
+        const q = this.panels.find((pp) => p.y >= pp.y0 - 5 && p.y <= pp.y0 + pp.h + 5) || last;
+        this.buildAxesForm();
+        this.toggleAxes('yLabel');
+        const f = this.axesBox.querySelector(`[data-k="yLabel"][data-u="${CSS.escape(q.unit)}"]`);
+        if (f) { f.focus(); f.select(); }
       }
     }
 
@@ -470,24 +600,62 @@
       ctx.fillRect(0, 0, this.W, this.H);
       this.panels = [];
       if (!this.xs || !this.traces.length) return;
+      this.computeView();
+      const c = this.cfg;
       ctx.font = `11px ${FONT}`;
       const rank = (u) => { const i = UNIT_ORDER.indexOf(u); return i < 0 ? 50 : i; };
       const units = [...new Set(this.traces.map((t) => t.unit))].sort((a, b) => rank(a) - rank(b));
       const groups = units.map((u) => this.traces.filter((t) => t.unit === u));
-      const bottom = 22, top = 6, gap = 10;
+      const anyYLabel = units.some((u) => c.y[u] && c.y[u].label);
+      this.ML = anyYLabel ? 90 : 72;
+      // The title goes in the free space left of the mode bar (top-right); if it does not fit
+      // there it gets its own row below the bar.
+      let top = 6, titleAt = null;
+      if (c.title) {
+        ctx.font = `600 14px ${FONT}`;
+        const tw = ctx.measureText(c.title).width;
+        const barLeft = this.toolbar.hidden ? this.W - this.MR : this.W - 16 - this.toolbar.offsetWidth - 10;
+        if (tw <= barLeft - this.ML) { top = 30; titleAt = [(this.ML + barLeft) / 2, 16]; }
+        else { top = 56; titleAt = [(this.ML + this.W - this.MR) / 2, 44]; }
+        ctx.font = `11px ${FONT}`;
+      }
+      const bottom = c.xLabel ? 40 : 22, gap = 10;
       const ph = (this.H - top - bottom - gap * (groups.length - 1)) / groups.length;
       groups.forEach((g, k) => this.drawPanel(g, top + k * (ph + gap), ph, k === groups.length - 1));
+
+      const x0 = this.ML, x1 = this.W - this.MR;
+      ctx.fillStyle = pal.text; ctx.textBaseline = 'middle';
+      if (titleAt) {
+        ctx.font = `600 14px ${FONT}`; ctx.textAlign = 'center';
+        ctx.fillText(c.title, titleAt[0], titleAt[1], x1 - x0);
+      }
+      if (c.xLabel) {
+        ctx.font = `12px ${FONT}`; ctx.textAlign = 'center';
+        ctx.fillText(c.xLabel, (x0 + x1) / 2, this.H - 10, x1 - x0);
+      }
+      ctx.font = `12px ${FONT}`; ctx.textAlign = 'center';
+      for (const p of this.panels) {
+        const lab = c.y[p.unit] && c.y[p.unit].label;
+        if (!lab) continue;
+        ctx.save();
+        ctx.translate(11, p.y0 + p.h / 2); ctx.rotate(-Math.PI / 2);
+        ctx.fillText(lab, 0, 0, p.h);
+        ctx.restore();
+      }
+      ctx.font = `11px ${FONT}`;
       this.drawNotes();
     }
 
     // ---------------------------------------------------------------- annotations: drawing
     /** Dashed tangent line through (px, py) with data slope m (per x, or per decade on a log axis). */
-    drawTangent(panel, px, py, m, color) {
-      const xs = this.xs, n = xs.length, ctx = this.ctx;
-      const u = (x) => (this.opts.log ? Math.log10(x) : x);
-      const duPerPx = (u(xs[n - 1]) - u(xs[0])) / (panel.x1 - panel.x0);
+    drawTangent(panel, px, py, m, color, v) {
+      const ctx = this.ctx;
+      const u = (x) => (this.xLog ? Math.log10(x) : x);
+      const duPerPx = (u(this.xb) - u(this.xa)) / (panel.x1 - panel.x0);
       const dyPerUnit = panel.h / (panel.max - panel.min);
-      const k = -m * duPerPx * dyPerUnit; // pixel slope (canvas y grows downward)
+      // on a log y axis the plotted quantity is log10(y), whose slope is m / (y·ln 10)
+      const mPlot = panel.logY ? m / (v * Math.LN10) : m;
+      const k = -mPlot * duPerPx * dyPerUnit; // pixel slope (canvas y grows downward)
       const half = 55 / Math.sqrt(1 + k * k);
       ctx.save();
       ctx.beginPath(); ctx.rect(panel.x0, panel.y0, panel.x1 - panel.x0, panel.h); ctx.clip();
@@ -513,17 +681,19 @@
           if (!f) continue;
           const { t, panel } = f;
           const i = this.nearestIndex(a.x), v = t.values[i];
-          if (!isFinite(v) || v < panel.min || v > panel.max) continue;
+          const tv = panel.T(v);
+          if (!isFinite(tv) || tv < panel.min || tv > panel.max) continue;
           const px = panel.X(this.xs[i]), py = panel.Y(v);
+          if (px < panel.x0 - 0.5 || px > panel.x1 + 0.5) continue; // outside the x range shown
           const xLine = [`${this.opts.symbol} = ${formatSI(this.xs[i], this.opts.unit, 4)}`, pal.muted, `11px ${FONT}`];
           let lines;
           if (a.kind === 'slope') {
-            const log = !!this.opts.log, m = slopeAt(this.xs, t.values, i, log);
+            const log = this.xLog, m = slopeAt(this.xs, t.values, i, log);
             const u = slopeUnit(panel.unit, this.opts.unit, log);
             const who = panel.traces.length > 1 ? `d${t.label}/d${this.opts.symbol}` : 'slope';
             lines = [xLine, [`${who} = ${fmtSlope(m, u)}`, pal.text, `600 12px ${FONT}`]];
             if (u.recip && isFinite(m) && m !== 0) lines.push([`1/slope = ${formatSI(1 / m, u.recip, 4)}`, pal.muted, `11px ${FONT}`]);
-            if (isFinite(m)) this.drawTangent(panel, px, py, m, t.color);
+            if (isFinite(m)) this.drawTangent(panel, px, py, m, t.color, v);
           } else {
             lines = [xLine, [panel.traces.length > 1 ? `${t.label} = ${fmt(v, panel.unit, 4)}` : fmt(v, panel.unit, 4), pal.text, `600 12px ${FONT}`]];
           }
@@ -568,17 +738,17 @@
     }
 
     drawXGrid(x0, x1, y0, h, last) {
-      const ctx = this.ctx, pal = this.pal, xs = this.xs, n = xs.length;
+      const ctx = this.ctx, pal = this.pal, xa = this.xa, xb = this.xb;
       const w = x1 - x0, X = this.xMap(x0, w), unit = this.opts.unit;
       ctx.strokeStyle = pal.grid; ctx.lineWidth = 1;
       ctx.fillStyle = pal.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      if (this.opts.log) {
-        const d0 = Math.floor(Math.log10(xs[0])), d1 = Math.ceil(Math.log10(xs[n - 1]));
+      if (this.xLog) {
+        const d0 = Math.floor(Math.log10(xa)), d1 = Math.ceil(Math.log10(xb));
         const decades = d1 - d0;
         for (let d = d0; d <= d1; d++) {
           for (let m = 1; m <= 9; m++) {
             const x = m * Math.pow(10, d);
-            if (x < xs[0] * 0.999 || x > xs[n - 1] * 1.001) continue;
+            if (x < xa * 0.999 || x > xb * 1.001) continue;
             const px = Math.round(X(x)) + 0.5;
             ctx.globalAlpha = m === 1 ? 1 : 0.4;
             ctx.beginPath(); ctx.moveTo(px, y0); ctx.lineTo(px, y0 + h); ctx.stroke();
@@ -588,7 +758,7 @@
           }
         }
       } else {
-        const a = xs[0], b = xs[n - 1];
+        const a = xa, b = xb;
         const step = niceStep(b - a, Math.max(2, Math.floor(w / 90)));
         for (let x = Math.ceil(a / step) * step; x <= b * 1.0001; x += step) {
           const px = Math.round(X(x)) + 0.5;
@@ -603,28 +773,56 @@
       const x0 = this.ML, x1 = this.W - this.MR, w = x1 - x0;
       const n = xs.length;
       const unit = traces[0].unit;
-      let [min, max] = robustRange(traces);
-      if (unit === '°') { // snap phase ranges to multiples of 45°
+      const yc = this.cfg.y[unit] || {};
+      // y scale: linear, or log10 (values ≤ 0 are left out); everything below works on T(v)
+      const logY = !!yc.log;
+      const T = logY ? (v) => (v > 0 ? Math.log10(v) : NaN) : (v) => v;
+      const tTraces = logY ? traces.map((t) => ({ values: Float64Array.from(t.values, T) })) : traces;
+      let [min, max] = robustRange(tTraces);
+      const uMin = Number.isFinite(yc.min) ? T(yc.min) : NaN, uMax = Number.isFinite(yc.max) ? T(yc.max) : NaN;
+      if (Number.isFinite(uMin) && Number.isFinite(uMax) && uMax > uMin) { min = uMin; max = uMax; }
+      else if (Number.isFinite(uMin) && uMin < max) min = uMin;
+      else if (Number.isFinite(uMax) && uMax > min) max = uMax;
+      else if (unit === '°' && !logY) { // automatic phase range: snap to multiples of 45°
         min = Math.floor(min / 45) * 45; max = Math.ceil(max / 45) * 45;
         if (max - min < 90) { min -= 45; max += 45; }
       }
       const X = this.xMap(x0, w);
-      const Y = (v) => y0 + h - ((v - min) / (max - min)) * h;
+      const YT = (tv) => y0 + h - ((tv - min) / (max - min)) * h;
+      const Y = (v) => YT(T(v));
       this.panels.push({
-        unit, traces, x0, x1, y0, h, min, max, X, Y,
+        unit, traces, x0, x1, y0, h, min, max, X, Y, T, logY,
         xInv: (px) => this.xAt(px, true),
-        yInv: (py) => min + ((y0 + h - py) / h) * (max - min),
+        yInv: (py) => { const tv = min + ((y0 + h - py) / h) * (max - min); return logY ? Math.pow(10, tv) : tv; },
       });
 
       // y grid + labels
       ctx.strokeStyle = pal.grid; ctx.lineWidth = 1;
       ctx.fillStyle = pal.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-      let ys = niceStep(max - min, Math.max(2, Math.floor(h / 28)));
-      if (unit === '°') ys = Math.max(45, Math.ceil(ys / 45) * 45);
-      for (let v = Math.ceil(min / ys) * ys; v <= max; v += ys) {
-        const y = Math.round(Y(v)) + 0.5;
-        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
-        ctx.fillText(fmt(Math.abs(v) < ys * 1e-6 ? 0 : v, unit), x0 - 6, y);
+      if (logY) {
+        const d0 = Math.floor(min), d1 = Math.ceil(max), decades = d1 - d0;
+        const minor = decades <= h / 24;
+        for (let d = d0; d <= d1; d++) {
+          for (let m = 1; m <= 9; m++) {
+            if (m > 1 && !minor) break;
+            const v = m * Math.pow(10, d), tv = Math.log10(v);
+            if (tv < min - 1e-9 || tv > max + 1e-9) continue;
+            const y = Math.round(YT(tv)) + 0.5;
+            ctx.globalAlpha = m === 1 ? 1 : 0.4;
+            ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+            ctx.globalAlpha = 1;
+            const every = Math.max(1, Math.ceil(decades / Math.max(1, Math.floor(h / 22))));
+            if ((m === 1 && (d - d0) % every === 0) || (decades <= 1 && (m === 2 || m === 5))) ctx.fillText(fmt(v, unit), x0 - 6, y);
+          }
+        }
+      } else {
+        let ys = niceStep(max - min, Math.max(2, Math.floor(h / 28)));
+        if (unit === '°') ys = Math.max(45, Math.ceil(ys / 45) * 45);
+        for (let v = Math.ceil(min / ys) * ys; v <= max + ys * 1e-9; v += ys) {
+          const y = Math.round(YT(v)) + 0.5;
+          ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+          ctx.fillText(fmt(Math.abs(v) < ys * 1e-6 ? 0 : v, unit), x0 - 6, y);
+        }
       }
       this.drawXGrid(x0, x1, y0, h, last);
       ctx.strokeStyle = pal.grid;
@@ -643,9 +841,9 @@
         ctx.beginPath();
         let pen = false;
         for (let i = 0; i < n; i += step) {
-          const v = t.values[i];
-          if (!isFinite(v)) { pen = false; continue; }
-          const x = X(xs[i]), y = Y(lim(v));
+          const tv = T(t.values[i]);
+          if (!isFinite(tv)) { pen = false; continue; }
+          const x = X(xs[i]), y = YT(lim(tv));
           if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
         }
         ctx.stroke();
@@ -654,15 +852,15 @@
       ctx.restore();
 
       const ci = this.cursor;
-      if (ci != null) {
+      if (ci != null && X(xs[ci]) >= x0 - 0.5 && X(xs[ci]) <= x1 + 0.5) {
         const cx = Math.round(X(xs[ci])) + 0.5;
         ctx.strokeStyle = pal.cursor; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y0 + h); ctx.stroke();
         for (const t of traces) {
-          const v = t.values[ci];
-          if (!isFinite(v) || v < min || v > max) continue;
+          const tv = T(t.values[ci]);
+          if (!isFinite(tv) || tv < min || tv > max) continue;
           ctx.fillStyle = t.color;
-          ctx.beginPath(); ctx.arc(cx, Y(v), 3, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, YT(tv), 3, 0, Math.PI * 2); ctx.fill();
         }
         if (last) {
           const label = `${this.opts.symbol} = ${formatSI(xs[ci], this.opts.unit, 4)}`;

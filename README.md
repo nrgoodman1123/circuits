@@ -205,6 +205,21 @@ Right-click a label, or select it and press Delete, to remove it; **Clear** remo
 Labels belong to each plot kind (transient, AC, DC sweep, impedance), stay put when you resize or
 re-run, and are not saved with the circuit.
 
+**Title, axis labels and scales.** Press **Axes** in the plot's bar (or double-click the title area,
+the x axis, or a y axis) to open the editor. It has a plot title, and for the x axis and every y
+panel (one per unit: V, A, dB, °…) a label, Min / Max, and a Log checkbox:
+
+- Empty Min / Max means automatic; numbers take SI prefixes (`2m`, `10k`, `1Meg`). Setting only one
+  end keeps the other automatic. An entry that is not a number is outlined in red and ignored.
+- Log x needs x values above 0 (frequency, not time from 0). Log y leaves out values ≤ 0 — handy
+  for a diode's I–V curve over many decades.
+- Changes apply as you type; **Reset all** returns to automatic with no title or labels; Esc or
+  Enter closes the editor. Settings are kept per plot kind across re-runs (not saved with the circuit).
+- Point and slope labels follow the axes: on a log y axis the tangent line is drawn correctly, and
+  slopes are per decade on a log x axis.
+
+The status bar at the bottom is only for messages; long errors wrap instead of being cut off.
+
 Wires are colored by voltage (blue negative → gray 0 V → red positive), each node gets a
 voltage tag (labelled nodes show it at the label), and every part shows its current. Hover
 anything for exact values.
