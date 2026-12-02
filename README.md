@@ -38,6 +38,7 @@ re-solving the exported text with a small independent SPICE solver in `tests/spi
 | `tests/sweep-impedance.test.js` | DC sweeps (I–V, BJT curves, VTC) and R_in / R_out |
 | `tests/spice.test.js` | SPICE numbers, round-trip of node voltages, models, analysis cards |
 | `tests/equivalents.test.js` | small-signal parameters and DC/AC equivalent labels |
+| `tests/plot.test.js` | slope labels: derivative values and units |
 | `tests/examples.test.js` | every example builds, solves and runs its saved analysis |
 
 One test is marked **todo**: a lossless LC tank loses amplitude over time because the transient
@@ -60,6 +61,7 @@ The UI files (`editor.js`, `plot.js`, `app.js`) are not unit-tested.
 | Simulate (DC) | **Run** (or Enter). Results update live as you edit; **Stop** returns to plain editing. |
 | Simulate (transient) | Choose **Transient (plots)** in the analysis menu (this stops any live DC run), list expressions in the plot panel, press **Run** (Enter, or Ctrl/⌘+Enter in the box). It solves once, plots, and stops. |
 | Simulate (AC sweep) | Choose **AC sweep (Bode plot)**, set the frequency range, list expressions such as `V(Vo) / V(Vin)`, press **Run**. Transient and AC keep separate expression lists and plots. |
+| Resize panels | Drag the thin bar on the edge of the parts toolbar, the sidebar, the top of the plot panel, or between the expression list and the plot. Double-click a bar to reset it; with a bar focused, arrow keys nudge it (Shift for bigger steps). Sizes are remembered. |
 
 **VAC source**: amplitude and frequency inline; in the side panel the waveform (sine — default,
 square ±A, triangle, sawtooth, pulse 0→A), DC offset, phase and duty cycle. The waveform shapes
@@ -183,6 +185,26 @@ Traces are grouped into panels by unit (V, A, W, Ω, dimensionless…). Hover th
 values; the "Click to add" chips and the Properties panel's *Plot* buttons insert names for you.
 Auto node names (N1, N2…) can change when you edit the circuit — label the nodes you plot.
 
+**Plot labels.** The bar in the plot's top-right corner sets what a click does:
+
+| Mode | Click | Then |
+| --- | --- | --- |
+| **Read** | nothing; hover to read values | drag any label to move it |
+| **＋ Point** | on a curve: pins a dot with a callout showing x and y (e.g. `t = 1.03 ms`, `2.888 mA`). The nearest curve in that panel is chosen. | drag the dot to slide it along the curve (the value updates); drag the box to move the callout |
+| **↗ Slope** | on a curve: labels the derivative dy/dx at that point and draws the tangent line (see below) | same as Point — slide the dot and the slope updates |
+| **T Text** | anywhere on the plot: type a label, Enter to place (Esc cancels) | drag to move; double-click to edit |
+
+Slope labels use the curve's own unit divided by the x-axis unit: `V/s` or `A/s` in a transient,
+`V/V` for a transfer curve, and on a log-frequency (Bode) axis the slope is per decade —
+`dB/dec` (−20 dB/dec for each pole) or `°/dec`. Current against voltage is shown as a conductance
+in `S` together with `1/slope` in `Ω` (a diode's dynamic resistance r_d from its I–V curve), and
+voltage against current as `Ω`. The derivative is a central difference on the simulated points,
+so use a fine step for accurate slopes.
+
+Right-click a label, or select it and press Delete, to remove it; **Clear** removes them all.
+Labels belong to each plot kind (transient, AC, DC sweep, impedance), stay put when you resize or
+re-run, and are not saved with the circuit.
+
 Wires are colored by voltage (blue negative → gray 0 V → red positive), each node gets a
 voltage tag (labelled nodes show it at the label), and every part shows its current. Hover
 anything for exact values.
@@ -207,7 +229,8 @@ js/components.js   component registry: geometry, drawing, MNA stamps
 js/netlist.js      drawing → nodes (union-find over grid points), wire currents
 js/solver.js       MNA solver: DC operating point and transient (Newton–Raphson for transistors)
 js/expr.js         plot-expression parser/compiler: V(), I(), labels, arithmetic, functions
-js/plot.js         transient plot
+js/plot.js         plots (transient, DC sweep, Bode) and plot labels
+js/layout.js       resizable panels (drag handles)
 js/spice.js        SPICE netlist (.cir) export
 js/equivalents.js  DC / AC equivalent-circuit models, drawings and formulas
 js/editor.js       canvas editor + result rendering

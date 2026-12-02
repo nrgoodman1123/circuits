@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 
 const ROOT = path.join(__dirname, '..');
 // Same order as index.html, without the DOM-only modules (editor, plot, app).
-const SCRIPTS = ['units', 'components', 'parts-active', 'solver', 'netlist', 'equivalents', 'expr', 'spice', 'examples'];
+const SCRIPTS = ['units', 'components', 'parts-active', 'solver', 'netlist', 'equivalents', 'expr', 'plot', 'spice', 'examples'];
 
 /** A fresh, isolated copy of the simulator (window.CS). */
 function loadCS() {

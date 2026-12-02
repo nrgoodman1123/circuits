@@ -62,6 +62,7 @@
     onKeyBuffer: (buf) => updateToolbar(buf),
   });
 
+  CS.layout.init();
   const plot = new CS.Plot($('plot'));
 
   // ------------------------------------------------------------------ toolbar
@@ -415,7 +416,7 @@
         for (let k = 0; k < n; k++) values[k] = c.at(k);
         return { label: c.text, unit: c.unit || '', color: TRACE_COLORS[i % TRACE_COLORS.length], values };
       });
-      showPlot('tran', res.times, traces, { log: false, unit: 's', symbol: 't' });
+      showPlot('tran', res.times, traces, { log: false, unit: 's', symbol: 't', key: 'tran' });
       const ms = (performance.now() - t0).toFixed(0);
       setStatus(`Transient: ${res.steps.toLocaleString()} steps of ${formatSI(dt, 's')} solved in ${ms} ms. Hover the plot to read values.`, 'ok');
     } catch (e) {
@@ -475,7 +476,7 @@
         const ph = unwrapPhase(Float64Array.from(z, (v) => (Math.atan2(v[1], v[0]) * 180) / Math.PI));
         traces.push({ label: `∠ ${c.text}`, unit: '°', color, values: ph, dashed: true });
       });
-      showPlot('ac', res.freqs, traces, { log: sweep === 'dec', unit: 'Hz', symbol: 'f' });
+      showPlot('ac', res.freqs, traces, { log: sweep === 'dec', unit: 'Hz', symbol: 'f', key: 'ac' });
       const ms = (performance.now() - t0).toFixed(0);
       let msg = `AC sweep: ${n.toLocaleString()} points from ${formatSI(fStart, 'Hz')} to ${formatSI(fStop, 'Hz')}, driven by ${res.drivers.join(', ')} (${ms} ms). Hover the plot to read values.`;
       if (res.ignored.length) msg += ` Ignored (in parallel with a DC source/inductor): ${res.ignored.join(', ')}.`;
@@ -586,7 +587,7 @@
         plot.setData(sw.freqs, [
           { label: `|${label}|`, unit: 'Ω', color: TRACE_COLORS[0], values: mag },
           { label: `∠ ${label}`, unit: '°', color: TRACE_COLORS[0], values: ph, dashed: true },
-        ], { log: true, unit: 'Hz', symbol: 'f' });
+        ], { log: true, unit: 'Hz', symbol: 'f', key: state.analysis });
         $('plot-empty').hidden = true;
         $('plot-stale').hidden = true;
         msg += `; swept ${freqs.length} frequencies`;
@@ -651,7 +652,7 @@
           });
         });
       });
-      showPlot('dcsweep', res.x, traces, { log: false, unit: unitOf(el1), symbol: el1.comp.name });
+      showPlot('dcsweep', res.x, traces, { log: false, unit: unitOf(el1), symbol: el1.comp.name, key: 'dcsweep' });
       const ms = (performance.now() - t0).toFixed(0);
       setStatus(`DC sweep of ${el1.comp.name}: ${n.toLocaleString()} points` +
         (outer ? ` × ${res.outer.length} values of ${el2.comp.name}` : '') + ` solved in ${ms} ms. Hover the plot to read values.`, 'ok');

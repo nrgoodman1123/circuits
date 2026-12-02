@@ -49,6 +49,8 @@
 
   <div class="main">
     <nav class="toolbar" id="toolbar" aria-label="Tools"></nav>
+    <div class="splitter splitter-x" data-split="tool" style="left: var(--tool-w)" aria-label="Resize parts toolbar"></div>
+    <div class="splitter splitter-x" data-split="side" style="right: var(--side-w)" aria-label="Resize sidebar"></div>
 
     <div class="center">
       <div class="canvas-wrap">
@@ -65,6 +67,8 @@
         <div id="hint" class="hint"></div>
       </div>
       <div class="tran-panel" id="tran-panel" hidden>
+        <div class="splitter splitter-y" data-split="plot" aria-label="Resize plot panel"></div>
+        <div class="splitter splitter-x splitter-expr" data-split="expr" aria-label="Resize expression list"></div>
         <div class="tran-side">
           <div class="tran-head">
             <b>Plot expressions</b>
@@ -177,7 +181,7 @@
   </footer>
 
   <script>
-    ['units', 'components', 'parts-active', 'solver', 'netlist', 'equivalents', 'editor', 'expr', 'plot', 'spice', 'examples', 'app'].forEach(function (name) {
+    ['units', 'components', 'parts-active', 'solver', 'netlist', 'equivalents', 'editor', 'expr', 'plot', 'layout', 'spice', 'examples', 'app'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = 'js/' + name + '.js?v=' + window.CS_BUILD;
       s.async = false; // keep execution order
