@@ -40,6 +40,8 @@
         <option value="dcsweep">DC sweep (plots)</option>
         <option value="tran">Transient (plots)</option>
         <option value="ac">AC sweep (Bode plot)</option>
+        <option value="rin">Input resistance (R_in)</option>
+        <option value="rout">Output resistance (R_out)</option>
       </select>
       <button id="btn-run" class="primary" title="Run / stop simulation (Enter)">▶ Run</button>
     </div>
@@ -120,6 +122,20 @@
             <label class="field"><span>Step</span><input id="dcs-step2" type="text" value="10u" spellcheck="false"></label>
           </div>
           <p class="muted small">The DC operating point is solved at every value of the swept source (capacitors open, inductors shorted). Use it for I–V curves, transistor characteristics and transfer curves.</p>
+        </div>
+        <div id="z-settings" hidden>
+          <label class="field"><span id="z-node-label">Input node</span><select id="z-node"></select></label>
+          <label class="field"><span>Measured against</span><select id="z-ref"></select></label>
+          <label class="field"><span id="z-remove-label">Remove (signal source)</span><select id="z-remove"></select></label>
+          <label class="field"><span>Frequency</span>
+            <select id="z-mode"><option value="midband">Mid-band (capacitors shorted, like hand analysis)</option><option value="sweep">Frequency sweep (|Z| and phase vs f)</option></select>
+          </label>
+          <div class="grid3" id="z-sweep" hidden>
+            <label class="field"><span>Start</span><input id="z-fstart" type="text" value="1" spellcheck="false"></label>
+            <label class="field"><span>Stop</span><input id="z-fstop" type="text" value="100Meg" spellcheck="false"></label>
+            <label class="field"><span>Pts/dec</span><input id="z-points" type="text" value="30" spellcheck="false"></label>
+          </div>
+          <p class="muted small" id="z-help"></p>
         </div>
         <div id="ac-settings" hidden>
           <div class="grid2">

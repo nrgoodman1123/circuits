@@ -557,10 +557,84 @@
     }
   }
 
+  // ---------------------------------------------------------------- input / output resistance
+  /**
+   * Small-signal impedance seen at a node (test-source method).
+   *   node, ref       node indices: the test current (1 A) enters `node` and leaves `ref` (0 = ground)
+   *   remove          Set of elements taken out of the circuit (the signal source for R_in, the
+   *                   load for R_out)
+   *   midband         true: capacitors shorted, inductors open, device capacitances ignored (the
+   *                   textbook mid-band picture); false: real jωC / jωL at each frequency
+   *   freqs           frequencies for the sweep (ignored in mid-band mode)
+   * Transistors and diodes are linearised at the DC operating point of the full circuit. All
+   * independent sources are zeroed: voltage sources (DC and VAC) become shorts, current sources
+   * opens. Returns { z: [[re, im], …], freqs }.
+   */
+  function impedance(netlist, { node, ref = 0, remove = new Set(), midband = true, freqs = null }) {
+    if (node === ref) throw new CircuitError('The measurement node and the reference node are the same.');
+    const acOpenDC = acSourcesToOpen(netlist);
+    const state = freshState(netlist);
+    solveOP(netlist, acOpenDC, state); // bias point of the complete circuit
+    const acOpen = acSourcesToOpen(netlist, { ac: true });
+
+    // How each part enters the small-signal circuit.
+    const els = netlist.elements;
+    const role = new Map();
+    for (const el of els) {
+      const t = el.comp.type;
+      let r = 'normal';
+      if (remove.has(el)) r = 'skip';
+      else if (t === 'isource') r = 'skip';                                  // zeroed current source = open
+      else if (t === 'acsource') r = acOpen.has(el) ? 'skip' : 'short';     // zeroed voltage source = short
+      else if (t === 'vsource') r = 'short';
+      else if (midband && t === 'capacitor') r = 'short';
+      else if (midband && t === 'inductor') r = 'skip';
+      else if (midband && t === 'transformer') r = 'ideal-xfmr';           // L_m open at mid-band
+      role.set(el, r);
+    }
+    let nb = 0;
+    for (const el of els) {
+      const r = role.get(el);
+      const c = r === 'skip' ? 0 : r === 'short' || r === 'ideal-xfmr' ? 1 : el.def.branchCount(el, { kind: 'ac', acOpen });
+      el.branch = c ? nb : -1;
+      nb += c;
+    }
+    const fs = midband ? Float64Array.of(1) : freqs;
+    const nn = netlist.numNodes;
+    const z = [];
+    for (let k = 0; k < fs.length; k++) {
+      const w = midband ? 0 : 2 * Math.PI * fs[k]; // ω = 0 drops device capacitances at mid-band
+      const sys = new ComplexMNA(nn, nb);
+      for (const el of els) {
+        const r = role.get(el);
+        if (r === 'skip') continue;
+        if (r === 'short') sys.addVBranch(el.branch, el.nodes[0], el.nodes[1], 0, 0);
+        else if (r === 'ideal-xfmr') el.def.stampWinding(sys, el, true);
+        else el.def.stampAC(sys, el, w, state);
+      }
+      for (let i = 0; i < nn - 1; i++) sys.Ar[i][i] += GMIN;
+      if (node > 0) sys.br[node - 1] += 1; // 1 A test current into the node…
+      if (ref > 0) sys.br[ref - 1] -= 1;   // …and out of the reference
+      let xr, xi;
+      try {
+        [xr, xi] = solveComplex(sys.Ar, sys.Ai, sys.br, sys.bi);
+      } catch (e) {
+        if (e instanceof CircuitError) {
+          throw new CircuitError('The small-signal circuit could not be solved — check for loops of sources and shorted capacitors, or a node left floating.');
+        }
+        throw e;
+      }
+      const v = (n) => (n === 0 ? [0, 0] : [xr[n - 1], xi[n - 1]]);
+      const a = v(node), b = v(ref);
+      z.push([a[0] - b[0], a[1] - b[1]]); // V / 1 A
+    }
+    return { z, freqs: fs, midband };
+  }
+
   CS.solver = {
     CircuitError, solveLinear, MNASystem, solveFrame,
     dcOperatingPoint, transient, estimateTimeScale, acSweep, runAnalysis, acSourcesToOpen,
-    ComplexMNA, solveComplex, sweepFrequencies, dcSweep, sweepValues,
+    ComplexMNA, solveComplex, sweepFrequencies, dcSweep, sweepValues, impedance,
     GMIN, MAX_STEPS,
   };
 })(window.CS = window.CS || {});

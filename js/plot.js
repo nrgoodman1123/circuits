@@ -7,7 +7,7 @@
   'use strict';
   const { formatSI } = CS.units;
   const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-  const UNIT_ORDER = ['dB', '°', 'V', 'A', 'W', 'Ω', 's', ''];
+  const UNIT_ORDER = ['dB', 'Ω', '°', 'V', 'A', 'W', 's', '']; // magnitude panels before phase
   const PLAIN_UNITS = new Set(['dB', '°']); // shown without SI prefixes
 
   function fmt(v, unit, digits = 3) {

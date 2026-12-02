@@ -24,6 +24,11 @@
     exprs: { tran: '', ac: '', dcsweep: '' },       // plot expressions per analysis
     plots: { tran: null, ac: null, dcsweep: null }, // last plot per analysis
     dcs: { src: '', src2: '' },                     // DC sweep source names
+    z: {                                            // R_in / R_out settings (node / part names)
+      rin: { node: '', ref: '', remove: null },
+      rout: { node: '', ref: '', remove: null },
+    },
+    zResult: null,
     view: 'circuit',    // schematic view: 'circuit' | 'dc' equivalent | 'ac' equivalent
     eqData: null,       // operating-point info for equivalent circuits (per netlist)
     eqPending: false,
@@ -36,6 +41,10 @@
       updateUndoButtons();
       if (state.simActive) scheduleRun();
       if (state.view !== 'circuit') scheduleEquivalent();
+      if (isZMode(state.analysis)) {
+        updateZControls();
+        if (state.zResult) { state.zResult.stale = true; renderResults(); }
+      }
       if (isPlotMode(state.analysis)) {
         if (state.analysis === 'dcsweep') updateSweepSources();
         updateExprNames();
@@ -294,15 +303,23 @@
     state.analysis = a;
     $('analysis').value = a;
     const plotMode = isPlotMode(a);
-    if (plotMode && state.simActive) stopSimulation(true); // switching away from DC stops the live run
-    $('tran-panel').hidden = !plotMode;
+    const zMode = isZMode(a);
+    editor.setHighlight(null);
+    $('plot-empty').innerHTML = zMode
+      ? 'Press <b>Run</b> to plot the impedance against frequency.'
+      : 'Write expressions on the left, then press <b>Run</b> (Enter or Ctrl/⌘+Enter).';
+    if ((plotMode || zMode) && state.simActive) stopSimulation(true); // switching away from DC stops the live run
+    $('tran-panel').hidden = !plotMode && !(zMode && $('z-mode').value === 'sweep');
+    $('tran-panel').classList.toggle('plot-only', zMode);
+    $('z-settings').hidden = !zMode;
+    if (zMode) { state.zResult = null; updateZControls(); plot.clear(); $('plot-empty').hidden = false; }
     $('tran-settings').hidden = a !== 'tran';
     $('ac-settings').hidden = a !== 'ac';
     $('dcs-settings').hidden = a !== 'dcsweep';
     if (a === 'dcsweep') updateSweepSources();
-    $('dc-note').hidden = plotMode;
-    $('dc-display').hidden = plotMode;
-    $('dc-legend').hidden = plotMode;
+    $('dc-note').hidden = plotMode || zMode;
+    $('dc-display').hidden = plotMode || zMode;
+    $('dc-legend').hidden = plotMode || zMode;
     if (plotMode) {
       $('tran-exprs').value = state.exprs[a] || '';
       $('tran-exprs').placeholder = a === 'ac' ? 'V(Vo) / V(Vin)\ndb(V(OUT))\nI(R1)'
@@ -316,6 +333,7 @@
     updateSimUI();
     editor.resize();
     if (plotMode) { plot.resize(); updateExprNames(); }
+    if (zMode) plot.resize();
     renderResults();
     $('props').dataset.for = '';
     renderProps();
@@ -324,6 +342,8 @@
       setStatus(a === 'tran' ? 'Transient mode: write expressions such as V(OUT) or I(R1), then press Run.'
         : a === 'ac' ? 'AC sweep mode: write expressions such as V(Vo)/V(Vin), set the frequency range, then press Run.'
         : a === 'dcsweep' ? 'DC sweep mode: pick a DC source to sweep, write expressions such as I(D1) or V(OUT), then press Run.'
+        : a === 'rin' ? 'Input resistance: pick the input node and the signal source to remove, then press Run.'
+        : a === 'rout' ? 'Output resistance: pick the output node and the load to remove, then press Run.'
           : 'DC mode: press Run to solve the operating point.', 'info');
     }
   }
@@ -468,6 +488,117 @@
   }
 
   /** Run whichever plot analysis is selected. */
+  // ------------------------------------------------------------------ input / output resistance
+  const isZMode = (a) => a === 'rin' || a === 'rout';
+
+  /** Fill the node / reference / remove pickers for the current mode, keeping or guessing choices. */
+  function updateZControls() {
+    const a = state.analysis;
+    if (!isZMode(a)) return;
+    const nl = editor.netlist, cfg = state.z[a], rin = a === 'rin';
+    const nodes = nl.nodeInfo.filter((n) => n.node !== 0).map((n) => n.name);
+    const parts = nl.elements.map((el) => el.comp);
+    const opts = (vals, extra = '') => extra + vals.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    $('z-node-label').textContent = rin ? 'Input node' : 'Output node';
+    $('z-remove-label').textContent = rin ? 'Remove (the signal source)' : 'Remove (the load)';
+    $('z-node').innerHTML = nodes.length ? opts(nodes) : '<option value="">(no nodes yet)</option>';
+    $('z-ref').innerHTML = opts(nodes, '<option value="">GND (ground)</option>');
+    $('z-remove').innerHTML = '<option value="">Nothing</option>' +
+      parts.map((c) => `<option value="${esc(c.name)}">${esc(c.name)} — ${esc(types[c.type].label)}</option>`).join('');
+    const nodeOf = (c, t) => { const el = nl.elementByCompId.get(c.id); return el ? nl.nodeInfo[el.nodes[t]].name : null; };
+    // sensible defaults: R_in at the VAC "+" node with the VAC removed; R_out at OUT/VO with RL removed
+    if (!nodes.includes(cfg.node)) {
+      const vac = parts.filter((c) => c.type === 'acsource');
+      const outName = nodes.find((n) => /^(v?out|vo|output)$/i.test(n));
+      cfg.node = rin ? (vac.length && nodeOf(vac[0], 0)) || nodes[0] || '' : outName || nodes[nodes.length - 1] || '';
+      cfg.remove = null;
+    }
+    if (cfg.remove === null) {
+      if (rin) {
+        const vac = parts.filter((c) => c.type === 'acsource');
+        // the VAC source; otherwise a voltage source sitting right on the input node
+        const direct = parts.find((c) => (c.type === 'vsource' || c.type === 'acsource') && nodeOf(c, 0) === cfg.node);
+        cfg.remove = vac.length === 1 ? vac[0].name : direct ? direct.name : '';
+      } else {
+        const load = parts.find((c) => c.type === 'resistor' && /^RL/i.test(c.name) &&
+          (nodeOf(c, 0) === cfg.node || nodeOf(c, 1) === cfg.node));
+        cfg.remove = load ? load.name : '';
+      }
+    }
+    $('z-node').value = cfg.node;
+    $('z-ref').value = nodes.includes(cfg.ref) ? cfg.ref : '';
+    $('z-remove').value = parts.some((c) => c.name === cfg.remove) ? cfg.remove : '';
+    $('z-sweep').hidden = $('z-mode').value !== 'sweep';
+    $('z-help').textContent = (rin
+      ? 'R_in = v_test / i_test with a 1 A test current into the input node. The chosen signal source is taken out (its series resistance goes with it), all other sources are zeroed.'
+      : 'R_out = v_test / i_test with a 1 A test current into the output node. All independent sources are zeroed (voltage → short, current → open); the chosen load is taken out.') +
+      ' Transistors and diodes use their small-signal models at the DC operating point.';
+  }
+
+  const fmtZ = (v) => (!isFinite(v) || Math.abs(v) > 1e12 ? '∞ (open — no small-signal path)' : formatSI(v, 'Ω', 4, 1e-6));
+
+  function renderZResult() {
+    const box = $('results'), r = state.zResult, name = state.analysis === 'rin' ? 'R_in' : 'R_out';
+    if (!r) {
+      box.innerHTML = `<p class="muted">Pick the ${state.analysis === 'rin' ? 'input' : 'output'} node, then press <b>Run</b> (or Enter) to compute ${name}.</p>`;
+      return;
+    }
+    const imag = Math.abs(r.z[1]) > 1e-6 * Math.max(1, Math.abs(r.z[0]));
+    box.innerHTML = `<div class="muted small">${esc(name)} at node <b>${esc(r.node)}</b>${r.ref ? ` (vs ${esc(r.ref)})` : ''}, mid-band</div>
+      <div class="z-result">${esc(fmtZ(r.z[0]))}${imag ? `<small>${esc(formatSI(r.z[1], 'Ω', 3))} imaginary</small>` : ''}</div>
+      <ul class="z-details">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+      ${r.stale ? '<p class="small" style="color:var(--warn)">The circuit changed — press Run to update.</p>' : ''}`;
+  }
+
+  /** Compute R_in / R_out (always mid-band; plus |Z| and phase vs frequency when sweeping). */
+  function runZ() {
+    const a = state.analysis, nl = editor.netlist, cfg = state.z[a], rin = a === 'rin';
+    try {
+      checkCircuit(nl);
+      updateZControls();
+      const find = (n) => nl.nodeInfo.find((i) => i.name === n);
+      const node = find($('z-node').value);
+      if (!node) throw new CircuitError(`Pick the ${rin ? 'input' : 'output'} node.`);
+      const ref = $('z-ref').value ? find($('z-ref').value) : nl.nodeInfo[0];
+      const removeEl = $('z-remove').value ? nl.elements.find((el) => el.comp.name === $('z-remove').value) : null;
+      const remove = new Set(removeEl ? [removeEl] : []);
+      const t0 = performance.now();
+      const mid = CS.solver.impedance(nl, { node: node.node, ref: ref.node, remove, midband: true });
+      const notes = [];
+      if (removeEl) notes.push(`${removeEl.comp.name} removed (${rin ? 'signal source' : 'load'}).`);
+      else if (rin && nl.elements.some((el) => el.comp.type === 'acsource')) notes.push('Nothing removed — if a source drives this node directly, R_in measures the source instead (pick it under Remove).');
+      notes.push('Independent sources zeroed: voltage sources → shorts, current sources → opens.');
+      notes.push('Mid-band: capacitors shorted, inductors open, device capacitances ignored.');
+      const nonlin = nl.elements.filter((el) => el.def.nonlinear).map((el) => el.comp.name);
+      if (nonlin.length) notes.push(`Small-signal models at the DC operating point for ${nonlin.join(', ')}.`);
+      state.zResult = { z: mid.z[0], node: node.name, ref: ref.node ? ref.name : '', notes, stale: false };
+      state.error = null;
+      editor.setHighlight({ node: node.node });
+      let msg = `${rin ? 'R_in' : 'R_out'} at ${node.name} = ${fmtZ(mid.z[0][0])} (mid-band)`;
+      if ($('z-mode').value === 'sweep') {
+        const freqs = CS.solver.sweepFrequencies({ fStart: parseSI($('z-fstart').value), fStop: parseSI($('z-fstop').value), points: parseSI($('z-points').value), sweep: 'dec' });
+        const sw = CS.solver.impedance(nl, { node: node.node, ref: ref.node, remove, midband: false, freqs });
+        const label = `${rin ? 'Z_in' : 'Z_out'} at ${node.name}`;
+        const mag = Float64Array.from(sw.z, (z) => Math.hypot(z[0], z[1]));
+        const ph = unwrapPhase(Float64Array.from(sw.z, (z) => (Math.atan2(z[1], z[0]) * 180) / Math.PI));
+        $('tran-panel').hidden = false;
+        plot.resize();
+        plot.setData(sw.freqs, [
+          { label: `|${label}|`, unit: 'Ω', color: TRACE_COLORS[0], values: mag },
+          { label: `∠ ${label}`, unit: '°', color: TRACE_COLORS[0], values: ph, dashed: true },
+        ], { log: true, unit: 'Hz', symbol: 'f' });
+        $('plot-empty').hidden = true;
+        $('plot-stale').hidden = true;
+        msg += `; swept ${freqs.length} frequencies`;
+      }
+      setStatus(`${msg} in ${(performance.now() - t0).toFixed(0)} ms.`, 'ok');
+    } catch (e) {
+      state.zResult = null;
+      reportRunError(e);
+    }
+    renderResults();
+  }
+
   // ------------------------------------------------------------------ DC sweep
   const sweepable = () => editor.netlist.elements.filter((el) => el.comp.type === 'vsource' || el.comp.type === 'isource');
 
@@ -584,12 +715,14 @@
     run.textContent = live ? '■ Stop' : '▶ Run';
     run.classList.toggle('running', live);
     run.title = state.analysis === 'tran' ? 'Run the transient analysis and plot (Enter)'
+      : isZMode(state.analysis) ? 'Compute the resistance (Enter)'
       : state.analysis === 'ac' ? 'Run the AC sweep and plot (Enter)'
         : state.analysis === 'dcsweep' ? 'Run the DC sweep and plot (Enter)' : 'Run / stop simulation (Enter)';
   }
 
   function run() {
-    if (isPlotMode(state.analysis)) runPlot();
+    if (isZMode(state.analysis)) runZ();
+    else if (isPlotMode(state.analysis)) runPlot();
     else if (state.simActive) stopSimulation();
     else runSimulation();
   }
@@ -609,6 +742,7 @@
       box.innerHTML = `<div class="error-box">${esc(state.error)}</div>`;
       return;
     }
+    if (isZMode(state.analysis)) { renderZResult(); return; }
     if (isPlotMode(state.analysis)) {
       box.innerHTML = `<p class="muted">${{ ac: 'AC sweep', dcsweep: 'DC sweep', tran: 'Transient' }[state.analysis]} results are shown as plots below the schematic. Switch to <b>DC operating point</b> to see live voltages and currents on the circuit.</p>`;
       return;
@@ -992,6 +1126,10 @@
         fStart: $('ac-fstart').value, fStop: $('ac-fstop').value, points: $('ac-points').value,
         sweep: $('ac-sweep').value, mag: $('ac-mag').value, exprs: state.exprs.ac,
       },
+      z: {
+        rin: state.z.rin, rout: state.z.rout, mode: $('z-mode').value,
+        fStart: $('z-fstart').value, fStop: $('z-fstop').value, points: $('z-points').value,
+      },
       dcsweep: {
         src: state.dcs.src, start: $('dcs-start').value, stop: $('dcs-stop').value, step: $('dcs-step').value,
         src2: state.dcs.src2, start2: $('dcs-start2').value, stop2: $('dcs-stop2').value, step2: $('dcs-step2').value,
@@ -1018,9 +1156,17 @@
     for (const k of ['start', 'stop', 'step', 'start2', 'stop2', 'step2']) if (dcs[k] != null) $('dcs-' + k).value = dcs[k];
     state.dcs = { src: dcs.src || '', src2: dcs.src2 || '' };
     state.exprs.dcsweep = lines(dcs.exprs);
+    const z = sim.z || {};
+    state.z = {
+      rin: { node: '', ref: '', remove: null, ...(z.rin || {}) },
+      rout: { node: '', ref: '', remove: null, ...(z.rout || {}) },
+    };
+    if (z.mode === 'midband' || z.mode === 'sweep') $('z-mode').value = z.mode;
+    for (const k of ['fStart', 'fStop', 'points']) if (z[k]) $('z-' + k.toLowerCase()).value = z[k];
+    state.zResult = null;
     state.plots = { tran: null, ac: null, dcsweep: null };
     state.analysis = 'dc'; // so setAnalysis does not copy the old textarea over the loaded lists
-    setAnalysis(['tran', 'ac', 'dcsweep'].includes(sim.analysis) ? sim.analysis : 'dc', { silent: true });
+    setAnalysis(['tran', 'ac', 'dcsweep', 'rin', 'rout'].includes(sim.analysis) ? sim.analysis : 'dc', { silent: true });
   }
   function save() {
     try {
@@ -1047,7 +1193,8 @@
     editor.loadCircuit(ex.circuit, { undoable });
     applySimSettings(ex.sim || { analysis: 'dc' });
     editor.fitView();
-    if (isPlotMode(state.analysis)) runPlot();
+    if (isZMode(state.analysis)) runZ();
+    else if (isPlotMode(state.analysis)) runPlot();
     else runSimulation();
   }
 
@@ -1117,6 +1264,25 @@
     $('btn-run').onclick = run;
     document.querySelectorAll('#view-toggle [data-view]').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
     $('analysis').addEventListener('change', () => setAnalysis($('analysis').value));
+    for (const [id, key] of [['z-node', 'node'], ['z-ref', 'ref'], ['z-remove', 'remove']]) {
+      $(id).addEventListener('change', () => {
+        const cfg = state.z[state.analysis];
+        if (!cfg) return;
+        cfg[key] = $(id).value;
+        if (key === 'node' && state.analysis === 'rout') cfg.remove = null; // re-guess the load
+        updateZControls();
+        save();
+      });
+    }
+    $('z-mode').addEventListener('change', () => {
+      updateZControls();
+      if ($('z-mode').value !== 'sweep') { $('tran-panel').hidden = true; editor.resize(); }
+      save();
+    });
+    for (const id of ['z-fstart', 'z-fstop', 'z-points']) {
+      $(id).addEventListener('change', () => save());
+      $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); runZ(); } });
+    }
     for (const [id, key] of [['dcs-src', 'src'], ['dcs-src2', 'src2']]) {
       $(id).addEventListener('change', () => { state.dcs[key] = $(id).value; updateSweepSources(); save(); });
     }
@@ -1155,7 +1321,7 @@
     window.addEventListener('keydown', (e) => {
       const tag = (e.target && e.target.tagName) || '';
       if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
-      if (e.key === 'Enter') { e.preventDefault(); if (isPlotMode(state.analysis)) runPlot(); else runSimulation(); }
+      if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
 
     const mq = window.matchMedia('(prefers-color-scheme: dark)');

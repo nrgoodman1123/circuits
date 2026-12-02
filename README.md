@@ -86,6 +86,17 @@ are edited inline, channel-length modulation λ in the side panel. The body is t
 source; drain and source swap automatically if V_DS reverses. Selecting one shows its region
 (cutoff / triode / saturation), V_GS, V_DS, I_D and g_m. PMOS is drawn with its source on top.
 
+**Input / output resistance** — choose **Input resistance (R_in)** or **Output resistance (R_out)**
+in the analysis menu, pick the node (and optionally a reference node instead of ground), and the
+part to take out: the signal source for R_in (its series resistance goes with it), the load for
+R_out. The app guesses both (the VAC source and its "+" node; a node named OUT/VO and a resistor
+named RL…). It solves the DC operating point, linearises transistors and diodes, zeroes all
+independent sources (voltage → short, current → open), injects a 1 A test current and reports
+R = v_test / i_test. Default is mid-band (capacitors shorted, inductors open, device capacitances
+ignored — the hand-analysis picture); "Frequency sweep" also plots |Z| and phase against
+frequency. Checked against hand results: CE amplifier R_in = R1∥R2∥(rπ+(β+1)RE), R_out = RC;
+emitter follower R_out = RE∥(rπ + RS∥RB)/(β+1); inverting op-amp R_in = R1.
+
 **Equivalent circuits.** The toggle at the top of the canvas (also in the Properties panel)
 switches between **Circuit**, **DC equivalent** and **AC equivalent**. Every part is redrawn as
 what it becomes, with values from the DC operating point:

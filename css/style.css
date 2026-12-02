@@ -204,6 +204,14 @@ input.invalid { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in 
 .eq-desc ul { margin: 3px 0 0; padding-left: 16px; }
 .eq-desc li { margin: 2px 0; font-variant-numeric: tabular-nums; }
 
+/* ---------- R_in / R_out result ---------- */
+.z-result { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 4px 0 8px; }
+.z-result small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+.z-details { margin: 0; padding-left: 16px; font-size: 12px; color: var(--muted); }
+.z-details li { margin: 3px 0; }
+.tran-panel.plot-only { grid-template-columns: minmax(0, 1fr); }
+.tran-panel.plot-only .tran-side { display: none; }
+
 /* ---------- transient panel ---------- */
 .tran-panel {
   height: 300px;
