@@ -57,10 +57,18 @@
   const SVG_SELECT = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 3l14 8-6 1.5L10 19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
   const SVG_WIRE = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 18h8V6h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/></svg>';
 
+  // Toolbar order: passives, sources, controlled sources & op-amp, switch, semiconductors, reference.
+  const TOOL_ORDER = [
+    'resistor', 'capacitor', 'inductor', 'transformer',
+    'vsource', 'acsource', 'isource', 'switch',
+    'vcvs', 'vccs', 'ccvs', 'cccs', 'opamp',
+    'diode', 'zener', 'led', 'npn', 'pnp', 'nmos', 'pmos',
+    'ground', 'label',
+  ];
   const TOOLS = [
     { id: 'select', label: 'Select', key: 'S', svg: SVG_SELECT },
     { id: 'wire', label: 'Wire', key: 'W', svg: SVG_WIRE },
-    ...Object.entries(types).map(([id, def]) => ({ id, label: def.label, key: def.shortcut.toUpperCase() })),
+    ...TOOL_ORDER.filter((id) => types[id]).map((id) => ({ id, label: types[id].label, key: types[id].shortcut.toUpperCase() })),
   ];
 
   function buildToolbar() {
@@ -93,7 +101,9 @@
     const comp = { rot: 0, type, name: 'A' };
     if (type === 'ground') ctx.translate(W / 2, 5);
     else if (type === 'label') ctx.translate(W / 2 - 10, H / 2);
+    else if (type === 'opamp') { s = 6.5; ctx.translate(W / 2 - 2 * s, H / 2); }
     else if (def.terminals.length === 3) { s = 5.6; ctx.translate(W / 2 - 1.4 * s, H / 2); }
+    else if (def.terminals.length === 4) { s = 5.4; ctx.translate(W / 2 - 2 * s, H / 2); }
     else ctx.translate(W / 2 - 2 * s, H / 2);
     ctx.scale(s, s);
     ctx.strokeStyle = color; ctx.fillStyle = color;
@@ -578,7 +588,7 @@
     const { comps, wires } = editor.getSelected();
     if (comps.length === 1 && wires.length === 0) {
       const c = comps[0], def = types[c.type];
-      const key = `${c.id}|${c.type}|${state.analysis}|${c.eq || ''}`;
+      const key = `${c.id}|${c.type}|${state.analysis}|${c.eq || ''}|${c.closed ? 1 : 0}`;
       if (box.dataset.for === key) {
         updateEqSection(c);
         // Same part still shown: refresh values in place so focus/caret survive.
@@ -608,6 +618,10 @@
       if (def.params.length) {
         html += `<p class="muted small">Tip: with a part selected, just start typing a number on the canvas. Prefixes work: 4.7k, 10u, 2.2M, 100n. +/−, ↑/↓ or scroll step through standard values.</p>`;
       }
+      if (c.type === 'switch') {
+        html += `<div class="btn-row"><button id="p-toggle" class="primary">${c.closed ? 'Open the switch' : 'Close the switch'}</button></div>
+          <p class="muted small">Tip: click the switch on the canvas to flip it. With a live DC run, results update instantly.</p>`;
+      }
       html += `<div class="btn-row"><button id="p-rotate">⟳ Rotate (Ctrl/⌘+R)</button><button id="p-delete" class="danger">Delete</button></div>`;
       const plotExprs = isPlotMode(state.analysis) ? plotExprsFor(c) : [];
       if (plotExprs.length) {
@@ -624,6 +638,7 @@
       drawIcon($('p-icon'), c.type, color);
       $('p-rotate').onclick = () => editor.rotateSelection();
       $('p-delete').onclick = () => editor.deleteSelection();
+      if ($('p-toggle')) $('p-toggle').onclick = () => editor.toggleSwitch(c.id);
       bindInputs(c.id, def);
       updatePropResults();
       return;
@@ -661,7 +676,7 @@
     const el = nl.elementByCompId.get(c.id);
     if (!el) return [];
     if (c.type === 'nmos' || c.type === 'pmos') return [`Id(${c.name})`];
-    if (el.nodes.length === 3) return [`Ic(${c.name})`, `Ib(${c.name})`];
+    if (c.type === 'npn' || c.type === 'pnp') return [`Ic(${c.name})`, `Ib(${c.name})`];
     return [`I(${c.name})`];
   }
 

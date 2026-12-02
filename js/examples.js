@@ -104,6 +104,43 @@
       ),
     },
     {
+      id: 'opamp-inv', name: 'Op-amp inverting amplifier (gain −10)',
+      circuit: circuit(
+        [
+          ['vsource', -6, 6, 1, 0.5, 'V1'], ['ground', -6, 10, 0], ['label', -6, 4, 0, undefined, 'VIN'],
+          ['resistor', 4, 4, 0, 1000, 'R1'], ['label', 4, 4, 2, undefined, 'VIN'],
+          ['opamp', 8, 5, 0, 1e5, 'U1', { vsat: 15, gbw: 1e6 }], ['ground', 8, 6, 0],
+          ['resistor', 8, 1, 0, 10000, 'RF'],
+          ['label', 14, 5, 0, undefined, 'VOUT'],
+        ],
+        [[-6, 6, -6, 4], [8, 4, 8, 1], [12, 1, 12, 5], [12, 5, 14, 5]],
+      ),
+    },
+    {
+      id: 'switch-led', name: 'Switch & LED — click the switch',
+      circuit: circuit(
+        [
+          ['vsource', -2, 6, 1, 9, 'V1'], ['ground', -2, 10, 0],
+          ['switch', 2, 2, 0, undefined, 'SW1', { closed: false, ron: 0.01, tsw: 0 }],
+          ['resistor', 6, 2, 0, 470, 'R1'],
+          ['led', 10, 2, 1, 2, 'LED1', { ifr: 10e-3, ion: 1e-3, wl: 525, n: 2 }], ['ground', 10, 6, 0],
+        ],
+        [[-2, 6, -2, 2], [-2, 2, 2, 2]],
+      ),
+    },
+    {
+      id: 'transformer', name: 'Step-down transformer 5:1 (transient)',
+      sim: { analysis: 'tran', tStop: '50m', dt: '50u', start: 'op', exprs: ['V(VPRI)', 'V(VSEC)', 'I(RL)'] },
+      circuit: circuit(
+        [
+          ['acsource', -2, 6, 1, 10, 'V1', { freq: 60 }], ['ground', -2, 10, 0], ['label', -2, 4, 2, undefined, 'VPRI'],
+          ['transformer', 4, 6, 0, 5, 'T1', { lm: 0 }], ['ground', 4, 8, 0], ['ground', 8, 8, 0],
+          ['resistor', 10, 4, 1, 100, 'RL'], ['label', 10, 4, 0, undefined, 'VSEC'],
+        ],
+        [[-2, 6, -2, 4], [-2, 4, 4, 4], [8, 4, 10, 4], [8, 8, 10, 8]],
+      ),
+    },
+    {
       id: 'rc-tran', name: 'RC charging (transient)',
       sim: { analysis: 'tran', tStop: '5m', dt: '5u', start: 'zero', exprs: ['V(OUT)', 'I(C1)'] },
       circuit: circuit(

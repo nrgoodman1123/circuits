@@ -8,6 +8,11 @@
  *   NPN / PNP                         Q c b e model;  .model NPN/PNP (IS BF BR [VAF])  — same Ebers–Moll equations
  *   NMOS / PMOS                       M d g s s model W=L;  .model NMOS/PMOS (LEVEL=1 VTO KP LAMBDA) — KP = k
  *   diode / Zener / LED               D a k model;  .model D (IS N [BV IBV NBV]); IS from "Vf at If"
+ *   op-amp                            E out 0 + − A   (rails / GBW noted in a comment)
+ *   VCVS / VCCS                       E / G o+ o− c+ c− gain
+ *   CCVS / CCCS                       0 V sense source V…_SENSE c+ c− 0, then H / F o+ o− V…_SENSE gain
+ *   switch                            R = R_on when closed; omitted (comment) when open
+ *   transformer                       ideal: E (v1 = n·v2) + 0 V sense + F (i2 = −i1/n); L_m as an L
  *   ground, labels                    node 0 / node names
  *
  * Node names: labels keep their (sanitised) names, other nodes are N1, N2…, ground is 0.
@@ -37,6 +42,7 @@
   const LETTER = {
     resistor: 'R', capacitor: 'C', inductor: 'L', vsource: 'V', acsource: 'V', isource: 'I',
     npn: 'Q', pnp: 'Q', nmos: 'M', pmos: 'M', diode: 'D', zener: 'D', led: 'D',
+    opamp: 'E', vcvs: 'E', vccs: 'G', ccvs: 'H', cccs: 'F', switch: 'R', transformer: 'E',
   };
 
   function diodeIS(c, vf) {
@@ -148,6 +154,39 @@
             (c.nbv !== 1 ? ` NBV=${num(c.nbv)}` : '');
           const m = model('ZMOD', 'D', p);
           elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} ${m}`);
+          break;
+        }
+        case 'opamp': {
+          elementLines.push(`${name} ${N(el, 2)} 0 ${N(el, 0)} ${N(el, 1)} ${num(c.value)}` +
+            `   ; op-amp, open-loop gain ${num(c.value)}` +
+            (c.vsat > 0 ? `, rails ±${num(c.vsat)}V not modelled by E` : '') +
+            (c.gbw > 0 ? `, GBW ${num(c.gbw)}Hz not modelled by E` : ''));
+          break;
+        }
+        case 'vcvs':
+        case 'vccs':
+          elementLines.push(`${name} ${N(el, 2)} ${N(el, 3)} ${N(el, 0)} ${N(el, 1)} ${num(c.value)}`);
+          break;
+        case 'ccvs':
+        case 'cccs': {
+          const sense = `V${name}_SENSE`;
+          elementLines.push(`${sense} ${N(el, 0)} ${N(el, 1)} DC 0   ; senses i_x for ${name}`);
+          elementLines.push(`${name} ${N(el, 2)} ${N(el, 3)} ${sense} ${num(c.value)}`);
+          break;
+        }
+        case 'switch':
+          if (c.closed) elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} ${num(c.ron)}   ; closed switch (R_on)`);
+          else elementLines.push(`* ${name} ${N(el, 0)} ${N(el, 1)} — open switch, left out`);
+          if (c.tsw > 0) notes.push(`${c.name} flips at t = ${num(c.tsw)}s in this simulator; the SPICE file uses its initial state only.`);
+          break;
+        case 'transformer': {
+          // Ideal transformer: E forces v(p1,p2) = n·v(s1,s2); the primary current i1 is sensed by a
+          // 0 V source and F pushes n·i1 into s1 (from s2), i.e. the current into s1 is −n·i1.
+          const mid = `${name}_X`, sense = `V${name}_SENSE`;
+          elementLines.push(`${name} ${N(el, 0)} ${mid} ${N(el, 2)} ${N(el, 3)} ${num(c.value)}   ; ideal transformer ${num(c.value)}:1`);
+          elementLines.push(`${sense} ${mid} ${N(el, 1)} DC 0`);
+          elementLines.push(`F${name} ${N(el, 3)} ${N(el, 2)} ${sense} ${num(c.value)}`);
+          if (c.lm > 0) elementLines.push(`L${name}_M ${N(el, 0)} ${N(el, 1)} ${num(c.lm)}   ; magnetizing inductance`);
           break;
         }
         default:

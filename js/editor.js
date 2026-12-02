@@ -127,6 +127,7 @@
           if (c.name) o.name = c.name;
           for (const p of types[c.type].params) if (c[p.key] !== undefined) o[p.key] = c[p.key];
           if (c.eq) o.eq = c.eq;
+          if (c.type === 'switch') o.closed = !!c.closed;
           return o;
         }),
         wires: this.circuit.wires.map((w) => ({ id: w.id, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 })),
@@ -158,6 +159,7 @@
           rot: ((Math.round(+c.rot || 0) % 4) + 4) % 4,
           name: c.name ? String(c.name) : '',
           ...(typeof c.eq === 'string' ? { eq: c.eq } : {}),
+          ...(c.type === 'switch' ? { closed: !!c.closed } : {}),
         };
         for (const p of def.params) {
           const raw = c[p.key];
@@ -386,6 +388,13 @@
       });
     }
 
+    /** Flip a switch open/closed (undoable). */
+    toggleSwitch(id) {
+      const c = this.getComp(id);
+      if (!c || c.type !== 'switch') return;
+      this.mutate(() => { c.closed = !c.closed; });
+    }
+
     deleteSelection() {
       if (!this.selection.size) return;
       this.mutate(() => {
@@ -581,6 +590,7 @@
           this.select([id]);
         }
         this.startMove(m.wx, m.wy);
+        if (hit.comp && hit.comp.type === 'switch' && !e.shiftKey) this.drag.toggle = hit.comp.id;
         return;
       }
       if (!e.shiftKey && this.selection.size) this.select([]);
@@ -668,6 +678,7 @@
       }
       if (d && d.kind === 'move') {
         if (d.dx || d.dy) { this.pushUndo(d.snap); this.elbowize(d.ends); this.cleanupWires(); this.changed(); }
+        else if (d.toggle) this.toggleSwitch(d.toggle);
       } else if (d && d.kind === 'junction') {
         if (d.moved) { this.pushUndo(d.snap); this.cleanupWires(); this.changed(); }
         else this.rebuildNetlist();
@@ -765,8 +776,10 @@
       const keys = Object.keys(map);
       while (buf && !keys.some((s) => s.startsWith(buf))) buf = buf.slice(1);
       if (buf && map[buf]) {
-        this.setKeyBuffer('');
         map[buf]();
+        // "c" picks the capacitor straight away, but keep listening in case "ccvs" is being typed.
+        const longer = keys.some((s) => s !== buf && s.startsWith(buf));
+        this.setKeyBuffer(longer ? buf : '');
         return true;
       }
       this.setKeyBuffer(buf);

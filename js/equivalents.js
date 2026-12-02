@@ -188,6 +188,7 @@
       case 'vsource': return mode === 'dc' ? 'same' : 'short';
       case 'isource': return mode === 'dc' ? 'same' : 'open';
       case 'acsource': return mode === 'ac' ? 'same' : x && x.acOpen ? 'open' : 'short';
+      case 'switch': return x && x.closed ? 'short' : 'open';
       default: return 'same';
     }
   }
@@ -197,13 +198,14 @@
     vsource: { ac: 'AC ground' },
     isource: { ac: 'open' },
     acsource: { dc: 'short (0 V DC)', dcOpen: 'open' },
+    switch: { dc: 'switch', ac: 'switch' },
   };
 
   // ---------------------------------------------------------------- drawing
   function draw(ctx, comp, mode, inf, x) {
     const f = family(comp.type);
     if (!f) {
-      const role = simpleRole(comp.type, mode, x);
+      const role = simpleRole(comp.type, mode, { ...x, closed: comp.closed });
       if (role === 'short') { short2(ctx); return true; }
       if (role === 'open') { open2(ctx); return true; }
       return false; // draw the normal symbol
@@ -312,9 +314,10 @@
     const f = family(comp.type);
     const name = comp.name || '';
     if (!f) {
-      const role = simpleRole(comp.type, mode, x);
+      const role = simpleRole(comp.type, mode, { ...x, closed: comp.closed });
       if (role === 'same') return null; // normal labels
-      const txt = (ROLE_TEXT[comp.type] || {})[comp.type === 'acsource' && x && x.acOpen && mode === 'dc' ? 'dcOpen' : mode] || role;
+      let txt = (ROLE_TEXT[comp.type] || {})[comp.type === 'acsource' && x && x.acOpen && mode === 'dc' ? 'dcOpen' : mode] || role;
+      if (comp.type === 'switch') txt = comp.closed ? 'closed → short' : 'open';
       return [{ at: [2, -0.95], dir: [0, -1], text: `${name} → ${txt}`, kind: 'name' }];
     }
     if (!inf) return [{ at: [2, -0.95], dir: [0, -1], text: `${name} (solve needed)`, kind: 'name' }];
@@ -384,6 +387,23 @@
         acsource: {
           dc: x && x.acOpen ? 'Open — it sits across a DC source or inductor, so it is left out of the DC circuit.' : 'Short circuit — a sine source has 0 V DC.',
           ac: `Small-signal source vs with amplitude ${fv(comp.value, 'V')}.`,
+        },
+        switch: {
+          dc: comp.closed ? `Closed → short (R_on = ${fv(comp.ron, 'Ω')}).` : 'Open → open circuit.',
+          ac: comp.closed ? 'Closed → short.' : 'Open → open circuit.',
+        },
+        opamp: {
+          dc: `Unchanged: V_out = A·(V+ − V−) with A = ${fv(comp.value, '')}${comp.vsat > 0 ? `, limited to ±${fv(comp.vsat, 'V')}` : ''}. With negative feedback, V+ ≈ V− (virtual short) and no input current.`,
+          ac: `Unchanged: gain A/(1 + jf/f_p) with f_p = GBW/A${comp.gbw > 0 ? ` = ${fv(comp.gbw / comp.value, 'Hz')}` : ' (GBW = ∞: flat gain)'}. Ideal analysis: virtual short, no input current.`,
+        },
+        vcvs: { dc: 'Dependent sources stay in both equivalents: V_out = μ·v_x.', ac: 'Stays: v_out = μ·v_x (small-signal).' },
+        vccs: { dc: 'Dependent sources stay in both equivalents: I_out = g·v_x.', ac: 'Stays: i_out = g·v_x (small-signal).' },
+        ccvs: { dc: 'Dependent sources stay in both equivalents: V_out = r·i_x.', ac: 'Stays: v_out = r·i_x (small-signal).' },
+        cccs: { dc: 'Dependent sources stay in both equivalents: I_out = β·i_x.', ac: 'Stays: i_out = β·i_x (small-signal).' },
+        transformer: {
+          dc: comp.lm > 0 ? 'The magnetizing inductance L_m shorts the primary — a real transformer does not pass DC.'
+            : 'Ideal transformer (L_m = 0): v1 = n·v2 also at DC. Real transformers block DC — set L_m to model that.',
+          ac: `Ideal: v1 = n·v2, i2 = −i1/n; a load Z on the secondary looks like n²·Z = ${fv(comp.value * comp.value, '')}·Z from the primary.`,
         },
       }[comp.type];
       return t ? [t[mode]] : [];

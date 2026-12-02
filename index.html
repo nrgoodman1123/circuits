@@ -140,11 +140,11 @@
 
   <footer class="statusbar">
     <span id="status-msg"></span>
-    <span class="muted keys">Parts: R C L VDC VSIN I NPN PNP NMOS PMOS D ZD E(LED) G · T: label · W: wire · type a number to set value · Ctrl/⌘+R: rotate · Del: delete · Enter: run · Scroll: zoom · Right-drag: pan</span>
+    <span class="muted keys">Parts: R C L TR VDC VSIN I SW VCVS VCCS CCVS CCCS OP D ZD E(LED) NPN PNP NMOS PMOS G · T: label · W: wire · type a number to set value · Ctrl/⌘+R: rotate · Del: delete · Enter: run · Scroll: zoom · Right-drag: pan</span>
   </footer>
 
   <script>
-    ['units', 'components', 'solver', 'netlist', 'equivalents', 'editor', 'expr', 'plot', 'spice', 'examples', 'app'].forEach(function (name) {
+    ['units', 'components', 'parts-active', 'solver', 'netlist', 'equivalents', 'editor', 'expr', 'plot', 'spice', 'examples', 'app'].forEach(function (name) {
       var s = document.createElement('script');
       s.src = 'js/' + name + '.js?v=' + window.CS_BUILD;
       s.async = false; // keep execution order

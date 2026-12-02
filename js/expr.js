@@ -283,7 +283,7 @@
       part(name, kind) {
         const el = netlist.elements.find((e) => norm(e.comp.name) === norm(name));
         if (!el) throw new ExprError(`No part named “${name}”. Parts: ${list(netlist.elements.map((e) => e.comp.name))}`);
-        const three = el.nodes.length === 3;
+        const three = ['npn', 'pnp', 'nmos', 'pmos'].includes(el.comp.type); // transistors only
         if (kind !== 'I' && !three) throw new ExprError(`${kind}( ) only works on transistors; use I(${el.comp.name})`);
         const mos = el.comp.type === 'nmos' || el.comp.type === 'pmos';
         if (mos && ['Ib', 'Ic', 'Ie'].includes(kind)) throw new ExprError(`${el.comp.name} is a MOSFET — use Id(${el.comp.name}), Ig( ) or Is( )`);
@@ -328,7 +328,7 @@
       current(name, kind) {
         const el = netlist.elements.find((e) => norm(e.comp.name) === norm(name));
         if (!el) throw new ExprError(`No part named “${name}”. Parts: ${list(partNames)}`);
-        const three = el.nodes.length === 3;
+        const three = ['npn', 'pnp', 'nmos', 'pmos'].includes(el.comp.type); // transistors only
         if (kind !== 'I' && !three) throw new ExprError(`${kind}( ) only works on transistors; use I(${el.comp.name})`);
         const mos = el.comp.type === 'nmos' || el.comp.type === 'pmos';
         if (mos && ['Ib', 'Ic', 'Ie'].includes(kind)) throw new ExprError(`${el.comp.name} is a MOSFET — use Id(${el.comp.name}), Ig( ) or Is( )`);

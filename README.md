@@ -2,7 +2,8 @@
 
 A small, dependency-free browser circuit simulator. Draw circuits on a snap-to-grid
 canvas with DC voltage/current sources, AC sine sources, resistors, capacitors, inductors,
-diodes, Zener diodes, LEDs, NPN/PNP transistors, NMOS/PMOS MOSFETs, grounds and net labels, then solve the DC operating point (shown live on
+diodes, Zener diodes, LEDs, NPN/PNP transistors, NMOS/PMOS MOSFETs, op-amps, dependent sources
+(VCVS/VCCS/CCVS/CCCS), switches, transformers, grounds and net labels, then solve the DC operating point (shown live on
 the schematic), run a transient analysis and plot any voltage, current or expression over time, or
 run an AC sweep and get Bode plots (magnitude and phase) of any transfer function.
 
@@ -15,7 +16,7 @@ Open `index.html` in a browser — no build step, no server required.
 
 | Action | How |
 | --- | --- |
-| Place a part | Pick it in the toolbar or type its shortcut, then click on the grid: `R` resistor, `C` capacitor, `L` inductor, `VDC` DC voltage, `VSIN` AC sine, `I` DC current, `NPN` / `PNP` transistors, `NMOS` / `PMOS` MOSFETs, `D` diode, `ZD` Zener, `E` LED, `G` ground, `T` label. Multi-letter shortcuts are typed in sequence; the hint bar shows what you've typed so far. |
+| Place a part | Pick it in the toolbar or type its shortcut, then click on the grid: `R` resistor, `C` capacitor, `L` inductor, `VDC` DC voltage, `VSIN` AC sine, `I` DC current, `NPN` / `PNP` transistors, `NMOS` / `PMOS` MOSFETs, `D` diode, `ZD` Zener, `E` LED, `OP` op-amp, `VCVS` `VCCS` `CCVS` `CCCS` dependent sources, `SW` switch, `TR` transformer, `G` ground, `T` label. A short key acts at once (`C` capacitor) and a longer one takes over if you keep typing (`CCVS`). Multi-letter shortcuts are typed in sequence; the hint bar shows what you've typed so far. |
 | Wire | `W`, then drag between points — or click to start, click to add corners; it ends on a terminal/wire, or press Esc / double-click. In Select mode you can also drag straight out of any terminal. |
 | Edit values | Select a part and just start typing a number (or double-click it): a small editor opens on the canvas; Enter applies, Esc cancels. Prefixes work: `4.7k`, `10u`, `2.2M`, `100n`. Transistors edit β, MOSFETs Vth and k, diodes/LEDs Vf, Zeners Vz this way; the AC source has amplitude then frequency (Tab/space between them). All parameters are also in the side panel, which has +/−, ↑/↓ and scroll stepping. |
 | Name nodes | `T` places a label; type its name. Every label with the same name is the same node (no wire needed) and the node uses that name in the results. A label named `GND` is ground. |
@@ -36,6 +37,25 @@ source or inductor).
 SPICE-style junction limiting, falling back to source stepping). Parameters: β (BF), reverse
 gain βR (BR), saturation current IS, and Early voltage VAF (0 = off). Selecting one shows its
 region (forward active / saturation / cutoff), V_BE, V_CE, I_C, I_B, I_E and actual β.
+
+**Op-amps** (`+in`, `−in`, `out` referred to ground): open-loop gain A inline (default 100k), and
+in the side panel an output saturation level ±V (smooth limiting; 0 = none) and a gain-bandwidth
+product (single pole at GBW/A, used by transient and AC; 0 = infinite). With negative feedback
+you get the textbook virtual short; with none it behaves as a comparator.
+
+**Dependent sources** have a control port on the left and an output port (diamond) on the right:
+VCVS `v = μ·v_x`, VCCS `i = g·v_x`, CCVS `v = r·i_x`, CCCS `i = β·i_x`. Voltage-controlled
+types sense `v_x = V(c+) − V(c−)` (no current drawn); current-controlled types have a built-in
+0 V sense port and `i_x` is the current entering `c+`. Output currents flow from o+ through the
+source to o− (SPICE convention).
+
+**Switches** (SPST): **click a switch to open/close it** (or use the Properties button); with a
+live DC run the results update immediately. Side panel: on-resistance and an optional transient
+flip time, for "the switch opens at t = …" problems.
+
+**Transformers**: ideal, turns ratio n = N1/N2 inline (v1 = n·v2, i2 = −i1/n, dots on the top
+terminals; a load Z looks like n²·Z from the primary). An ideal transformer also couples DC; set a
+magnetizing inductance L_m in the side panel to block DC like a real one.
 
 **Diodes** use the Shockley model, specified the way datasheets do: forward voltage Vf at a
 test current If (side panel: If, emission coefficient N). **Zener diodes** add reverse

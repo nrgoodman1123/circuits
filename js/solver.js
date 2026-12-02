@@ -99,6 +99,19 @@
     addRhs(row, v) {
       if (row > 0) this.b[row - 1] += v;
     }
+    // Controlled sources need entries beyond the standard patterns:
+    /** Branch-k equation row, coefficient of V(node). */
+    addBranchTerm(k, node, g) {
+      if (node > 0) this.A[this.nn + k][node - 1] += g;
+    }
+    /** KCL row of `node`, coefficient of branch current I_k. */
+    addNodeBranchTerm(node, k, g) {
+      if (node > 0) this.A[node - 1][this.nn + k] += g;
+    }
+    /** Branch-k1 equation row, coefficient of branch current I_k2. */
+    addBranchBranch(k1, k2, g) {
+      this.A[this.nn + k1][this.nn + k2] += g;
+    }
   }
 
   const SINGULAR_MSG =
@@ -179,13 +192,17 @@
    * voltage sources / inductors (also fixed-voltage branches in DC) already tie together,
    * shorting it would create an unsolvable loop, so it is left open instead.
    */
-  function acSourcesToOpen(netlist) {
+  function acSourcesToOpen(netlist, { ac = false } = {}) {
     const parent = new Map();
     const find = (n) => { while (parent.get(n) !== n) n = parent.get(n); return n; };
     const union = (a, b) => parent.set(find(a), find(b));
     for (let n = 0; n < netlist.numNodes; n++) parent.set(n, n);
     for (const el of netlist.elements) {
-      if (el.comp.type === 'vsource' || el.comp.type === 'inductor') union(el.nodes[0], el.nodes[1]);
+      // DC voltage sources are fixed-voltage branches in DC and AC (an AC short). Inductors (and a
+      // transformer's magnetizing inductance) are only shorts in DC; in AC they are jωL.
+      if (el.comp.type === 'vsource') union(el.nodes[0], el.nodes[1]);
+      if (!ac && el.comp.type === 'inductor') union(el.nodes[0], el.nodes[1]);
+      if (!ac && el.comp.type === 'transformer' && el.comp.lm > 0) union(el.nodes[0], el.nodes[1]);
     }
     const open = new Set();
     for (const el of netlist.elements) {
@@ -346,6 +363,17 @@
       R[r][r] -= zr; I[r][r] -= zi;
       this.br[r] += vr; this.bi[r] += vi;
     }
+    addBranchTerm(k, node, gr, gi = 0) {
+      if (node > 0) { this.Ar[this.nn + k][node - 1] += gr; this.Ai[this.nn + k][node - 1] += gi; }
+    }
+    addNodeBranchTerm(node, k, gr, gi = 0) {
+      if (node > 0) { this.Ar[node - 1][this.nn + k] += gr; this.Ai[node - 1][this.nn + k] += gi; }
+    }
+    addBranchBranch(k1, k2, gr, gi = 0) {
+      this.Ar[this.nn + k1][this.nn + k2] += gr; this.Ai[this.nn + k1][this.nn + k2] += gi;
+    }
+    /** Real-system compatibility (used by stamps shared with DC). */
+    addG(a, b, g) { this.addY(a, b, g, 0); }
   }
 
   /** Complex Gaussian elimination with partial pivoting. Mutates its inputs. */
@@ -418,15 +446,16 @@
    */
   function acSweep(netlist, opts) {
     const freqs = sweepFrequencies(opts);
-    const acOpen = acSourcesToOpen(netlist);
+    const acOpenDC = acSourcesToOpen(netlist);             // for the DC operating point
+    const acOpen = acSourcesToOpen(netlist, { ac: true }); // sine sources that cannot drive in AC
     const drivers = netlist.elements.filter((el) => el.comp.type === 'acsource' && !acOpen.has(el));
     if (!drivers.length) {
       throw new CircuitError(acOpen.size
-        ? 'Every AC sine source is in parallel with a DC source or inductor, so none can drive the circuit.'
+        ? 'Every AC sine source is in parallel with a DC voltage source (an AC short), so none can drive the circuit.'
         : 'AC analysis needs at least one AC sine source (VSIN) to drive the circuit.');
     }
     const state = freshState(netlist);
-    solveOP(netlist, acOpen, state); // operating point for linearising transistors and diodes
+    solveOP(netlist, acOpenDC, state); // operating point for linearising transistors and diodes
 
     const els = netlist.elements;
     const an = { kind: 'ac', acOpen };

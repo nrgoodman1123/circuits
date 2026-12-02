@@ -903,7 +903,8 @@
   };
   for (const [type, m] of Object.entries(AC_MODELS)) Object.assign(types[type], m);
 
-  for (const def of Object.values(types)) {
+  /** Fill in defaults for a part definition (also used by parts registered from other files). */
+  function normalize(def) {
     if (!def.params) {
       def.params = def.noValue ? [] : [{
         key: 'value', label: def.valueLabel, unit: def.unit, default: def.defaultValue,
@@ -921,10 +922,18 @@
       };
     }
     if (!def.tableVI) def.tableVI = (el, v, ti) => [v[el.nodes[0]] - v[el.nodes[1]], ti[0]];
+    if (!def.currentsAC && def.terminals.length === 2 && !def.noValue) def.currentsAC = () => [ZERO, ZERO];
+  }
+  Object.values(types).forEach(normalize);
+
+  function registerType(name, def) {
+    types[name] = def;
+    normalize(def);
   }
 
   CS.components = {
     types, rotatePt, localToWorld, worldToLocal, terminalPositions, hitBoxOf, sourceValue,
-    bjtEval, bjtRegion, VT, mosEval, wavelengthColor,
+    bjtEval, bjtRegion, VT, mosEval, wavelengthColor, registerType,
+    draw: { line, arrowHead }, complex: { csub, cadd, cscale, ZERO },
   };
 })(window.CS = window.CS || {});
