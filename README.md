@@ -12,6 +12,38 @@ run an AC sweep and get Bode plots (magnitude and phase) of any transfer functio
 Open `index.html` in a browser — no build step, no server required.
 (Or serve the folder: `python3 -m http.server 8765` and visit http://localhost:8765.)
 
+## Running the tests
+
+The solver, netlist builder, expressions, SPICE export and example circuits are covered by a
+test suite that runs on Node's built-in test runner (Node 18+, no packages to install):
+
+```bash
+npm test
+```
+
+(or `node --test tests/*.test.js`). The tests load the `js/` files into a sandbox, so no browser
+is needed. Each analysis is checked against hand-derived formulas: divider/bridge nodal results,
+β / KCL / KVL at a BJT bias point, MOSFET square law, RC/RL time constants, RC and RLC Bode
+responses, CE-amplifier gain and R_in/R_out, op-amp GBW, and so on. The SPICE export is checked by
+re-solving the exported text with a small independent SPICE solver in `tests/spice.test.js`.
+
+| File | Covers |
+| --- | --- |
+| `tests/units.test.js` | SI parsing/formatting, E12 stepping |
+| `tests/netlist.test.js` | wires, T-junctions, labels, ground, wire currents (KCL) |
+| `tests/expr.test.js` | plot expressions (real and complex), units, errors |
+| `tests/dc.test.js` | DC operating point for every part type, VAC handling, KCL on all examples |
+| `tests/transient.test.js` | RC/RL steps, waveforms, switches, integrator, transformer, diode recovery |
+| `tests/ac.test.js` | Bode responses, amplifier gain, GBW, phase, AC-only sources |
+| `tests/sweep-impedance.test.js` | DC sweeps (I–V, BJT curves, VTC) and R_in / R_out |
+| `tests/spice.test.js` | SPICE numbers, round-trip of node voltages, models, analysis cards |
+| `tests/equivalents.test.js` | small-signal parameters and DC/AC equivalent labels |
+| `tests/examples.test.js` | every example builds, solves and runs its saved analysis |
+
+One test is marked **todo**: a lossless LC tank loses amplitude over time because the transient
+uses backward Euler. It will pass once trapezoidal or Gear-2 integration is added.
+The UI files (`editor.js`, `plot.js`, `app.js`) are not unit-tested.
+
 ## Using it
 
 | Action | How |

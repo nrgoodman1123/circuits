@@ -1,0 +1,11 @@
+{
+  "name": "circuits-simulator",
+  "private": true,
+  "description": "Browser circuit simulator (no build step). Tests use Node's built-in runner.",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
