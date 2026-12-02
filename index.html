@@ -37,6 +37,7 @@
     <div class="group">
       <select id="analysis" title="Analysis type">
         <option value="dc">DC operating point</option>
+        <option value="dcsweep">DC sweep (plots)</option>
         <option value="tran">Transient (plots)</option>
         <option value="ac">AC sweep (Bode plot)</option>
       </select>
@@ -53,7 +54,7 @@
         <div class="view-bar">
           <div class="seg" id="view-toggle" role="group" aria-label="Circuit view">
             <button data-view="circuit" class="active" title="The circuit as drawn">Circuit</button>
-            <button data-view="dc" title="DC equivalent: capacitors open, inductors shorted, sine sources 0 V, transistors and diodes as DC models">DC equivalent</button>
+            <button data-view="dc" title="DC equivalent: capacitors open, inductors shorted, VAC sources at their DC offset, transistors and diodes as DC models">DC equivalent</button>
             <button data-view="ac" title="AC small-signal equivalent: capacitors shorted, inductors open, DC sources to AC ground/open, transistors and diodes as small-signal models">AC equivalent</button>
           </div>
           <div id="eq-note" class="eq-note" hidden></div>
@@ -76,6 +77,7 @@
             <div><code>I(part)</code> current through R1, C1, D1, V1… (collector / drain current for transistors); <code>Ib(Q1)</code>, <code>Ie(Q1)</code>, <code>Id(M1)</code>, <code>Ig(M1)</code>, <code>Is(M1)</code></div>
             <div><code>+ − * / ^ ( )</code>, numbers like <code>4.7k</code>, <code>t</code> (time), <code>pi</code></div>
             <div><code>abs sqrt exp ln log10 db sin cos min max</code></div>
+            <div><b>DC sweep:</b> the x axis is the swept source; plot e.g. <code>I(D1)</code>, <code>Ic(Q1)</code>, <code>V(OUT)</code>.</div>
             <div><b>AC sweep:</b> values are complex phasors. <code>V(Vo)/V(Vin)</code> plots gain (magnitude) and phase; <code>db( )</code>, <code>mag( )</code>, <code>ph( )</code>, <code>re( )</code>, <code>im( )</code> give single real curves; <code>f</code> = frequency, <code>j</code> = √−1 (e.g. <code>1/(1+j*f/1k)</code>)</div>
           </details>
         </div>
@@ -90,7 +92,7 @@
     <aside class="sidebar">
       <section class="card">
         <h3>Simulation</h3>
-        <p id="dc-note" class="muted small">DC steady state: capacitors act as open circuits, inductors as short circuits, and AC sine sources contribute 0 V. Diodes and transistors are solved with Newton–Raphson; LEDs light up when forward biased.</p>
+        <p id="dc-note" class="muted small">DC steady state: capacitors act as open circuits, inductors as short circuits, and VAC sources contribute only their DC offset (0 V by default). Diodes and transistors are solved with Newton–Raphson; LEDs light up when forward biased.</p>
         <div id="tran-settings" hidden>
           <div class="grid2">
             <label class="field"><span>Stop time</span><div class="value-row"><input id="t-stop" type="text" value="5m" spellcheck="false"><span class="unit">s</span></div></label>
@@ -104,6 +106,21 @@
           </label>
           <div class="btn-row"><button id="btn-auto" title="Pick stop time and step from the circuit's time constants and sine periods">Auto time settings</button></div>
         </div>
+        <div id="dcs-settings" hidden>
+          <label class="field"><span>Sweep source (x axis)</span><select id="dcs-src"></select></label>
+          <div class="grid3">
+            <label class="field"><span>Start</span><input id="dcs-start" type="text" value="0" spellcheck="false"></label>
+            <label class="field"><span>Stop</span><input id="dcs-stop" type="text" value="10" spellcheck="false"></label>
+            <label class="field"><span>Step</span><input id="dcs-step" type="text" value="0.1" spellcheck="false"></label>
+          </div>
+          <label class="field"><span>Step a second source (one curve per value)</span><select id="dcs-src2"></select></label>
+          <div class="grid3" id="dcs-second">
+            <label class="field"><span>Start</span><input id="dcs-start2" type="text" value="10u" spellcheck="false"></label>
+            <label class="field"><span>Stop</span><input id="dcs-stop2" type="text" value="50u" spellcheck="false"></label>
+            <label class="field"><span>Step</span><input id="dcs-step2" type="text" value="10u" spellcheck="false"></label>
+          </div>
+          <p class="muted small">The DC operating point is solved at every value of the swept source (capacitors open, inductors shorted). Use it for I–V curves, transistor characteristics and transfer curves.</p>
+        </div>
         <div id="ac-settings" hidden>
           <div class="grid2">
             <label class="field"><span>Start frequency</span><div class="value-row"><input id="ac-fstart" type="text" value="10" spellcheck="false"><span class="unit">Hz</span></div></label>
@@ -116,7 +133,7 @@
           <label class="field"><span>Magnitude</span>
             <select id="ac-mag"><option value="db">dB (20·log₁₀)</option><option value="lin">Linear</option></select>
           </label>
-          <p class="muted small">Every AC sine source drives the circuit with its amplitude at 0° while the frequency is swept (its own frequency setting is ignored). Transistors and diodes are linearised at the DC operating point; DC sources act as AC shorts (voltage) or opens (current).</p>
+          <p class="muted small">Every VAC source drives the circuit with its amplitude and phase while the frequency is swept (its own frequency and waveform are ignored). Transistors and diodes are linearised at the DC operating point; DC sources act as AC shorts (voltage) or opens (current).</p>
         </div>
         <div class="checks" id="dc-display">
           <label><input type="checkbox" id="show-voltages" checked> Voltages</label>
@@ -140,7 +157,7 @@
 
   <footer class="statusbar">
     <span id="status-msg"></span>
-    <span class="muted keys">Parts: R C L TR VDC VSIN I SW VCVS VCCS CCVS CCCS OP D ZD E(LED) NPN PNP NMOS PMOS G · T: label · W: wire · type a number to set value · Ctrl/⌘+R: rotate · Del: delete · Enter: run · Scroll: zoom · Right-drag: pan</span>
+    <span class="muted keys">Parts: R C L TR VDC VAC I SW VCVS VCCS CCVS CCCS OP D ZD E(LED) NPN PNP NMOS PMOS G · T: label · W: wire · type a number to set value · Ctrl/⌘+R: rotate · Del: delete · Enter: run · Scroll: zoom · Right-drag: pan</span>
   </footer>
 
   <script>

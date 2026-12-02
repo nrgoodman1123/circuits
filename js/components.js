@@ -60,19 +60,36 @@
    */
   function sourceValue(comp, analysis) {
     if (analysis.kind === 'test') return 0; // sources are zeroed for Thevenin tests
-    if (comp.type === 'acsource') {
-      // v(t) = A·sin(2πft): no DC component, so 0 V in a DC operating point.
-      if (analysis.kind !== 'tran') return 0;
-      return comp.value * Math.sin(2 * Math.PI * comp.freq * analysis.t);
-    }
     const scale = analysis.srcScale == null ? 1 : analysis.srcScale;
+    if (analysis.override && analysis.override.has(comp)) return analysis.override.get(comp) * scale; // DC sweep
+    if (comp.type === 'acsource') {
+      // VAC: DC offset + waveform. Its DC value (operating point) is just the offset.
+      const off = comp.offset || 0;
+      if (analysis.kind !== 'tran') return off * scale;
+      return off + waveValue(comp, analysis.t);
+    }
     return comp.value * scale;
+  }
+
+  /** VAC waveform (without offset) at time t: amplitude A, frequency f, phase (°), duty (%). */
+  function waveValue(c, t) {
+    const p0 = c.freq * t + (c.phase || 0) / 360;
+    const p = p0 - Math.floor(p0); // position within the period, 0..1
+    const A = c.value, duty = (c.duty == null ? 50 : c.duty) / 100;
+    switch (c.wave) {
+      case 'square': return p < duty ? A : -A;
+      case 'triangle': return A * (p < 0.25 ? 4 * p : p < 0.75 ? 2 - 4 * p : 4 * p - 4);
+      case 'sawtooth': return A * (p < 0.5 ? 2 * p : 2 * p - 2);
+      case 'pulse': return p < duty ? A : 0;
+      default: return A * Math.sin(2 * Math.PI * p);
+    }
   }
 
   // Complex helpers for AC analysis: numbers are [re, im].
   const csub = (a, b) => [a[0] - b[0], a[1] - b[1]];
   const cadd = (a, b) => [a[0] + b[0], a[1] + b[1]];
   const cscale = (a, s) => [a[0] * s, a[1] * s];
+  const cjw = (a, wc) => [-a[1] * wc, a[0] * wc]; // j·ωC·a
   const dv2 = (el, sol) => csub(sol.v(el.nodes[0]), sol.v(el.nodes[1]));
   const ZERO = [0, 0];
 
@@ -102,6 +119,15 @@
   }
   const labelTagLength = (c) => labelTextWidth(c.name || 'LABEL') + 0.5;
 
+  /**
+   * Backward-Euler companion of a (possibly nonlinear) charge Q(v) between nodes a and b, in device
+   * polarity s: i = (Q(v) − Q_prev)/dt, linearised at v0 with C = dQ/dv.
+   */
+  function stampCharge(sys, a, b, s, Q0, Qprev, C, v0, dt) {
+    sys.addG(a, b, C / dt);
+    sys.addIsrc(a, b, s * ((Q0 - Qprev) / dt - (C * v0) / dt));
+  }
+
   // ---------------------------------------------------------------- BJT model (Ebers–Moll, transport form)
   const VT = 0.025852; // thermal voltage at 300 K
 
@@ -119,6 +145,7 @@
     }
     const Ict = (If - Ir) * k;
     return {
+      If, gif,
       Ic: Ict - Ir / BR,
       Ib: If / BF + Ir / BR,
       dIc_dvbe: gif * k,
@@ -171,6 +198,12 @@
           validate: (v) => (v > 0 && v < 1e-3 ? null : 'IS must be between 0 and 1 mA') },
         { key: 'vaf', label: 'Early voltage VAF (0 = off)', unit: 'V', default: 0, step: stepE12, inline: false,
           validate: (v) => (v >= 0 && isFinite(v) ? null : 'VAF must be 0 (off) or positive') },
+        { key: 'cje', label: 'B–E junction capacitance C_je', unit: 'F', default: 5e-12, step: stepE12, inline: false,
+          validate: (v) => (v >= 0 && isFinite(v) ? null : 'C_je must be 0 or positive') },
+        { key: 'cjc', label: 'B–C junction capacitance C_jc (= Cμ)', unit: 'F', default: 2e-12, step: stepE12, inline: false,
+          validate: (v) => (v >= 0 && isFinite(v) ? null : 'C_jc must be 0 or positive') },
+        { key: 'tf', label: 'Forward transit time τ_F (Cπ = C_je + τ_F·gm)', unit: 's', default: 0.3e-9, step: stepE12, inline: false,
+          validate: (v) => (v >= 0 && isFinite(v) ? null : 'τ_F must be 0 or positive') },
       ],
       summary: (c) => `β ${formatSI(c.value, '', 3).trim()}`,
       labelLayout: {
@@ -197,11 +230,28 @@
         else arrowHead(ctx, 1.2, 0.46, -dx, -dy, 0.32);
       },
       branchCount: () => 0,
-      initState: () => ({ vbe: 0.6, vbc: 0 }),
+      initState: () => ({ vbe: 0.6, vbc: 0, qbe: 0, qbc: 0 }),
+      /** Junction charges (device polarity): Q_be = C_je·v + τ_F·I_F(v), Q_bc = C_jc·v. */
+      charges(c, vbe, vbc, m) {
+        return { qbe: c.cje * vbe + c.tf * m.If, cbe: c.cje + c.tf * m.gif, qbc: c.cjc * vbc, cbc: c.cjc };
+      },
+      /** Capacitive currents (node polarity) B→E and B→C during a transient step. */
+      capCurrents(el, sol, an, state) {
+        if (an.kind !== 'tran') return [0, 0];
+        const st = state[el.index], c = el.comp;
+        const { vbe, vbc } = devV(el, sol.v);
+        const q = this.charges(c, vbe, vbc, bjtEval(c, vbe, vbc));
+        return [s * (q.qbe - st.qbe) / an.dt, s * (q.qbc - st.qbc) / an.dt];
+      },
       stamp(sys, el, an, state) {
         const st = state[el.index];
         const [nc, nb, ne] = el.nodes;
         const m = bjtEval(el.comp, st.vbe, st.vbc);
+        if (an.kind === 'tran') {
+          const q = this.charges(el.comp, st.vbe, st.vbc, m);
+          stampCharge(sys, nb, ne, s, q.qbe, st.qbe, q.cbe, st.vbe, an.dt);
+          stampCharge(sys, nb, nc, s, q.qbc, st.qbc, q.cbc, st.vbc, an.dt);
+        }
         // Linearised current INTO each terminal (node polarity):
         //   I = s·I0 + a1·(Vbe − s·vbe0) + a2·(Vbc − s·vbc0)
         const rows = [
@@ -233,14 +283,21 @@
         st.vbc = vbcL;
         return converged;
       },
-      current(el, sol) {
-        const { vbe, vbc } = devV(el, sol.v);
-        return s * bjtEval(el.comp, vbe, vbc).Ic;
+      current(el, sol, an, state) {
+        return this.terminalCurrents(el, sol, an, state)[0];
       },
-      terminalCurrents(el, sol) {
+      terminalCurrents(el, sol, an, state) {
         const { vbe, vbc } = devV(el, sol.v);
         const m = bjtEval(el.comp, vbe, vbc);
-        return [s * m.Ic, s * m.Ib, -s * (m.Ic + m.Ib)];
+        const [ibe, ibc] = an && state ? this.capCurrents(el, sol, an, state) : [0, 0];
+        const ic = s * m.Ic - ibc, ib = s * m.Ib + ibe + ibc;
+        return [ic, ib, -(ic + ib)];
+      },
+      updateState(el, sol, an, state) {
+        const st = state[el.index], c = el.comp;
+        const { vbe, vbc } = devV(el, sol.v);
+        const q = this.charges(c, vbe, vbc, bjtEval(c, vbe, vbc));
+        st.qbe = q.qbe; st.qbc = q.qbc;
       },
       /** AC: small-signal model linearised at the DC operating point (gm, gπ, gμ…). */
       stampAC(sys, el, w, state) {
@@ -254,17 +311,20 @@
           sys.addTerm(n, ne, -a1);
           sys.addTerm(n, nc, -a2);
         }
-        sys.addY(nb, ne, 1e-12, 0);
-        sys.addY(nb, nc, 1e-12, 0);
+        const q = this.charges(el.comp, st.vbe, st.vbc, m);
+        sys.addY(nb, ne, 1e-12, w * q.cbe); // Cπ
+        sys.addY(nb, nc, 1e-12, w * q.cbc); // Cμ
       },
       currentsAC(el, sol, w, state) {
         const st = state[el.index];
         const [nc, nb, ne] = el.nodes;
         const m = bjtEval(el.comp, st.vbe, st.vbc);
+        const q = this.charges(el.comp, st.vbe, st.vbc, m);
         const vbe = csub(sol.v(nb), sol.v(ne)), vbc = csub(sol.v(nb), sol.v(nc));
+        const ipi = cjw(vbe, w * q.cbe), imu = cjw(vbc, w * q.cbc);
         return [
-          cadd(cscale(vbe, m.dIc_dvbe), cscale(vbc, m.dIc_dvbc)),
-          cadd(cscale(vbe, m.dIb_dvbe), cscale(vbc, m.dIb_dvbc)),
+          csub(cadd(cscale(vbe, m.dIc_dvbe), cscale(vbc, m.dIc_dvbc)), imu),
+          cadd(cadd(cscale(vbe, m.dIb_dvbe), cscale(vbc, m.dIb_dvbc)), cadd(ipi, imu)),
         ];
       },
       /** Rows for the Properties panel. v = node voltages, ti = terminal currents. */
@@ -318,6 +378,7 @@
     return `rgba(${k(r)},${k(g)},${k(b)},${alpha})`;
   }
 
+  const nonneg = (what) => (v) => (v >= 0 && isFinite(v) ? null : `${what} must be 0 or positive`);
   const posNum = (what, lo, hi) => (v) =>
     (v > lo && v < hi && isFinite(v) ? null : `${what} must be between ${lo} and ${hi}`);
 
@@ -350,6 +411,8 @@
         { key: 'value', label: 'Forward voltage Vf', short: 'Vf', unit: 'V', default: 0.7, step: stepLinear, validate: posNum('Vf', 0.05, 10) },
         { key: 'ifr', label: '…measured at current If', unit: 'A', default: 1e-3, step: stepE12, inline: false, validate: posNum('If', 0, 100) },
         { key: 'n', label: 'Emission coefficient N', unit: '', default: 1, step: stepLinear, inline: false, validate: posNum('N', 0.2, 10) },
+        { key: 'cj', label: 'Junction capacitance C_j', unit: 'F', default: 4e-12, step: stepE12, inline: false, validate: nonneg('C_j') },
+        { key: 'tt', label: 'Transit time τ_T (diffusion capacitance τ_T/r_d)', unit: 's', default: 5e-9, step: stepE12, inline: false, validate: nonneg('τ_T') },
       ],
       zener: [
         { key: 'value', label: 'Zener voltage Vz', short: 'Vz', unit: 'V', default: 5.1, step: stepE12, validate: posNum('Vz', 0.5, 1000) },
@@ -358,6 +421,8 @@
         vf,
         { key: 'ifr', label: '…Vf measured at current If', unit: 'A', default: 1e-3, step: stepE12, inline: false, validate: posNum('If', 0, 100) },
         { key: 'n', label: 'Emission coefficient N', unit: '', default: 1, step: stepLinear, inline: false, validate: posNum('N', 0.2, 10) },
+        { key: 'cj', label: 'Junction capacitance C_j', unit: 'F', default: 50e-12, step: stepE12, inline: false, validate: nonneg('C_j') },
+        { key: 'tt', label: 'Transit time τ_T (diffusion capacitance τ_T/r_d)', unit: 's', default: 20e-9, step: stepE12, inline: false, validate: nonneg('τ_T') },
       ],
       led: [
         { key: 'value', label: 'Forward voltage Vf', short: 'Vf', unit: 'V', default: 2, step: stepLinear, validate: posNum('Vf', 0.05, 10) },
@@ -365,6 +430,8 @@
         { key: 'ion', label: 'Lights up (ON) above current', unit: 'A', default: 1e-3, step: stepE12, inline: false, validate: posNum('ON current', 0, 100) },
         { key: 'wl', label: 'Colour — wavelength (470 blue, 525 green, 590 amber, 630 red)', unit: 'nm', default: 630, step: stepLinear, inline: false, validate: posNum('Wavelength', 300, 800) },
         { key: 'n', label: 'Emission coefficient N', unit: '', default: 2, step: stepLinear, inline: false, validate: posNum('N', 0.2, 10) },
+        { key: 'cj', label: 'Junction capacitance C_j', unit: 'F', default: 30e-12, step: stepE12, inline: false, validate: nonneg('C_j') },
+        { key: 'tt', label: 'Transit time τ_T (diffusion capacitance τ_T/r_d)', unit: 's', default: 10e-9, step: stepE12, inline: false, validate: nonneg('τ_T') },
       ],
     }[kind];
 
@@ -425,13 +492,19 @@
       } : null,
       stateText: led ? (el, R) => (R.i[el.index] > el.comp.ion ? 'ON' : 'OFF') : null,
       branchCount: () => 0,
-      initState: () => ({ vd: 0.5 }),
+      initState: () => ({ vd: 0.5, q: 0 }),
+      /** Stored charge Q = C_j·v + τ_T·I_D(v) and its capacitance dQ/dv. */
+      charge(c, v, d) { return { q: (c.cj || 0) * v + (c.tt || 0) * d.I, C: (c.cj || 0) + (c.tt || 0) * d.G }; },
       stamp(sys, el, an, state) {
         const [a, k] = el.nodes;
         const vd = state[el.index].vd;
         const { I, G } = evalD(el.comp, vd);
         sys.addG(a, k, G + 1e-12);
         sys.addIsrc(a, k, I - G * vd);
+        if (an.kind === 'tran') {
+          const st = state[el.index], q = this.charge(el.comp, vd, { I, G });
+          stampCharge(sys, a, k, 1, q.q, st.q, q.C, vd, an.dt);
+        }
       },
       update(el, sol, state) {
         const st = state[el.index], c = el.comp;
@@ -450,13 +523,24 @@
         st.vd = vl;
         return converged;
       },
-      current: (el, sol) => evalD(el.comp, sol.v(el.nodes[0]) - sol.v(el.nodes[1])).I,
+      current(el, sol, an, state) {
+        const v = sol.v(el.nodes[0]) - sol.v(el.nodes[1]);
+        const d = evalD(el.comp, v);
+        if (an && an.kind === 'tran' && state) return d.I + (this.charge(el.comp, v, d).q - state[el.index].q) / an.dt;
+        return d.I;
+      },
+      updateState(el, sol, an, state) {
+        const v = sol.v(el.nodes[0]) - sol.v(el.nodes[1]);
+        state[el.index].q = this.charge(el.comp, v, evalD(el.comp, v)).q;
+      },
       /** AC: small-signal conductance dI/dV at the DC operating point. */
       stampAC(sys, el, w, state) {
-        sys.addY(el.nodes[0], el.nodes[1], evalD(el.comp, state[el.index].vd).G + 1e-12, 0);
+        const d = evalD(el.comp, state[el.index].vd);
+        sys.addY(el.nodes[0], el.nodes[1], d.G + 1e-12, w * this.charge(el.comp, state[el.index].vd, d).C);
       },
       currentsAC(el, sol, w, state) {
-        return [cscale(dv2(el, sol), evalD(el.comp, state[el.index].vd).G), ZERO];
+        const d = evalD(el.comp, state[el.index].vd), v = dv2(el, sol);
+        return [cadd(cscale(v, d.G), cjw(v, w * this.charge(el.comp, state[el.index].vd, d).C)), ZERO];
       },
       readout(el, v, ti) {
         const c = el.comp;
@@ -519,6 +603,10 @@
           validate: posNum('k', 0, 100) },
         { key: 'lambda', label: 'Channel-length modulation λ (0 = off)', unit: '1/V', default: 0, step: stepLinear, inline: false,
           validate: (v) => (v >= 0 && v < 1 ? null : 'λ must be between 0 and 1') },
+        { key: 'cgs', label: 'Gate–source capacitance C_gs', unit: 'F', default: 5e-12, step: stepE12, inline: false,
+          validate: (v) => (v >= 0 && isFinite(v) ? null : 'C_gs must be 0 or positive') },
+        { key: 'cgd', label: 'Gate–drain capacitance C_gd', unit: 'F', default: 1e-12, step: stepE12, inline: false,
+          validate: (v) => (v >= 0 && isFinite(v) ? null : 'C_gd must be 0 or positive') },
       ],
       summary: (c) => `Vth ${formatSI(nmos ? c.value : -c.value, 'V', 3)}, k ${formatSI(c.k, 'A/V²', 3)}`,
       labelLayout: {
@@ -542,7 +630,18 @@
         else arrowHead(ctx, 1.95, 0, 1, 0, 0.32);
       },
       branchCount: () => 0,
-      initState: () => ({ vgs: 0, vds: 0 }),
+      initState: () => ({ vgs: 0, vds: 0, pgs: 0, pgd: 0 }),
+      /** Capacitive currents G→S and G→D during a transient step (node polarity). */
+      capCurrents(el, sol, an, state) {
+        if (!an || an.kind !== 'tran' || !state) return [0, 0];
+        const st = state[el.index], c = el.comp, [nd, ng, ns] = el.nodes;
+        return [c.cgs / an.dt * (sol.v(ng) - sol.v(ns) - st.pgs), c.cgd / an.dt * (sol.v(ng) - sol.v(nd) - st.pgd)];
+      },
+      updateState(el, sol, an, state) {
+        const st = state[el.index], [nd, ng, ns] = el.nodes;
+        st.pgs = sol.v(ng) - sol.v(ns);
+        st.pgd = sol.v(ng) - sol.v(nd);
+      },
       stamp(sys, el, an, state) {
         const st = state[el.index];
         const [nd, ng, ns] = el.nodes;
@@ -556,6 +655,11 @@
           sys.addRhs(row, sign * rhs);
         }
         sys.addG(nd, ns, 1e-12);
+        if (an.kind === 'tran') { // linear C_gs, C_gd companions
+          const c = el.comp;
+          sys.addG(ng, ns, c.cgs / an.dt); sys.addIsrc(ng, ns, -(c.cgs / an.dt) * st.pgs);
+          sys.addG(ng, nd, c.cgd / an.dt); sys.addIsrc(ng, nd, -(c.cgd / an.dt) * st.pgd);
+        }
       },
       update(el, sol, state) {
         const st = state[el.index];
@@ -568,14 +672,14 @@
         st.vds = vdsL;
         return converged;
       },
-      current(el, sol) {
-        const { vgs, vds } = devV(el, sol.v);
-        return s * mosEval(el.comp, vgs, vds).Id;
+      current(el, sol, an, state) {
+        return this.terminalCurrents(el, sol, an, state)[0];
       },
-      terminalCurrents(el, sol) {
+      terminalCurrents(el, sol, an, state) {
         const { vgs, vds } = devV(el, sol.v);
         const id = s * mosEval(el.comp, vgs, vds).Id;
-        return [id, 0, -id];
+        const [igs, igd] = this.capCurrents(el, sol, an, state);
+        return [id - igd, igs + igd, -id - igs];
       },
       /** AC: gm and gds at the DC operating point (no gate current, no capacitances). */
       stampAC(sys, el, w, state) {
@@ -588,13 +692,17 @@
           sys.addTerm(row, ns, -sign * (m.gm + m.gds));
         }
         sys.addY(nd, ns, 1e-12, 0);
+        sys.addY(ng, ns, 0, w * el.comp.cgs);
+        sys.addY(ng, nd, 0, w * el.comp.cgd);
       },
       currentsAC(el, sol, w, state) {
         const st = state[el.index];
         const [nd, ng, ns] = el.nodes;
         const m = mosEval(el.comp, st.vgs, st.vds);
         const vgs = csub(sol.v(ng), sol.v(ns)), vds = csub(sol.v(nd), sol.v(ns));
-        return [cadd(cscale(vgs, m.gm), cscale(vds, m.gds)), ZERO];
+        const vgd = csub(sol.v(ng), sol.v(nd));
+        const igs = cjw(vgs, w * el.comp.cgs), igd = cjw(vgd, w * el.comp.cgd);
+        return [csub(cadd(cscale(vgs, m.gm), cscale(vds, m.gds)), igd), cadd(igs, igd)];
       },
       readout(el, v, ti) {
         const [nd, ng, ns] = el.nodes;
@@ -745,7 +853,7 @@
     },
 
     acsource: {
-      label: 'AC Sine', prefix: 'V', unit: 'V', defaultValue: 5, defaultRot: 1, shortcut: 'vsin',
+      label: 'VAC', prefix: 'V', unit: 'V', defaultValue: 5, defaultRot: 1, shortcut: 'vac',
       terminals: TWO_TERMINALS, hitBox: TWO_HITBOX, center: [2, 0],
       terminalNames: ['+', '−'],
       params: [
@@ -753,7 +861,19 @@
           validate: (v) => (isFinite(v) ? null : 'amplitude must be a number') },
         { key: 'freq', label: 'Frequency', short: 'Freq', unit: 'Hz', default: 1000, step: stepE12,
           validate: (v) => (v > 0 && isFinite(v) ? null : 'frequency must be greater than 0') },
+        { key: 'wave', label: 'Waveform (transient)', inline: false, default: 'sine', options: [
+          { value: 'sine', label: 'Sine' }, { value: 'square', label: 'Square (±A)' },
+          { value: 'triangle', label: 'Triangle' }, { value: 'sawtooth', label: 'Sawtooth' },
+          { value: 'pulse', label: 'Pulse (0 → A)' }] },
+        { key: 'offset', label: 'DC offset (also its DC value)', unit: 'V', default: 0, step: stepLinear, inline: false,
+          validate: (v) => (isFinite(v) ? null : 'offset must be a number') },
+        { key: 'phase', label: 'Phase', unit: '°', default: 0, step: stepLinear, inline: false,
+          validate: (v) => (isFinite(v) ? null : 'phase must be a number') },
+        { key: 'duty', label: 'Duty cycle (square / pulse)', unit: '%', default: 50, step: stepLinear, inline: false,
+          validate: (v) => (v > 0 && v < 100 ? null : 'duty cycle must be between 0 and 100 %') },
       ],
+      summary: (c) => `${formatSI(c.value, 'V', 3)}, ${formatSI(c.freq, 'Hz', 3)}` +
+        (c.wave && c.wave !== 'sine' ? ` ${c.wave}` : '') + (c.offset ? `, ${formatSI(c.offset, 'V', 3)} DC` : ''),
       draw(ctx, comp) {
         line(ctx, 0, 0, 1.2, 0);
         line(ctx, 2.8, 0, 4, 0);
@@ -761,13 +881,21 @@
         ctx.arc(2, 0, 0.8, 0, 2 * PI);
         ctx.stroke();
         const rot = comp ? comp.rot : 0;
+        // waveform glyph, kept upright on screen
         ctx.save();
         ctx.translate(2, 0);
         ctx.rotate(-rot * PI / 2);
         ctx.beginPath();
-        for (let k = 0; k <= 24; k++) {
-          const x = -0.5 + k / 24;
-          const y = -0.28 * Math.sin(2 * PI * (k / 24));
+        const w = (comp && comp.wave) || 'sine', h = 0.28;
+        const pts = {
+          square: [[-0.5, h], [-0.5, -h], [0, -h], [0, h], [0.5, h], [0.5, -h]],
+          triangle: [[-0.5, 0], [-0.25, -h], [0.25, h], [0.5, 0]],
+          sawtooth: [[-0.5, h], [0, -h], [0, h], [0.5, -h], [0.5, h]],
+          pulse: [[-0.5, h], [-0.25, h], [-0.25, -h], [0.1, -h], [0.1, h], [0.5, h]],
+        }[w];
+        if (pts) pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        else for (let k = 0; k <= 24; k++) {
+          const x = -0.5 + k / 24, y = -h * Math.sin(2 * PI * (k / 24));
           if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
         ctx.stroke();
@@ -779,7 +907,7 @@
         line(ctx, 0, -0.13, 0, 0.13);
         ctx.restore();
       },
-      // DC: the sine contributes 0 V, so it is a short circuit — unless it is in parallel with
+      // DC: the VAC is its DC offset (usually 0 V, a short) — unless it is in parallel with
       // something that already fixes the voltage (a DC source or an inductor), where it is left
       // open instead. The solver decides which via analysis.acOpen.
       branchCount: (el, an) => (an.acOpen && an.acOpen.has(el) ? 0 : 1),
@@ -892,8 +1020,12 @@
       stampAC(sys, el) { sys.addVBranch(el.branch, el.nodes[0], el.nodes[1], 0, 0); },
       currentsAC: (el, sol) => [branchI(el, sol), ZERO],
     },
-    acsource: { // drives with its amplitude at 0°
-      stampAC(sys, el) { if (el.branch >= 0) sys.addVBranch(el.branch, el.nodes[0], el.nodes[1], el.comp.value, 0); },
+    acsource: { // drives with its amplitude at its phase (A∠φ)
+      stampAC(sys, el) {
+        if (el.branch < 0) return;
+        const ph = ((el.comp.phase || 0) * PI) / 180;
+        sys.addVBranch(el.branch, el.nodes[0], el.nodes[1], el.comp.value * Math.cos(ph), el.comp.value * Math.sin(ph));
+      },
       currentsAC: (el, sol) => [branchI(el, sol), ZERO],
     },
     isource: { // DC source: AC open
@@ -932,7 +1064,7 @@
   }
 
   CS.components = {
-    types, rotatePt, localToWorld, worldToLocal, terminalPositions, hitBoxOf, sourceValue,
+    types, rotatePt, localToWorld, worldToLocal, terminalPositions, hitBoxOf, sourceValue, waveValue,
     bjtEval, bjtRegion, VT, mosEval, wavelengthColor, registerType,
     draw: { line, arrowHead }, complex: { csub, cadd, cscale, ZERO },
   };

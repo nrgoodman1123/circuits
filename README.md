@@ -1,7 +1,7 @@
 # Circuit Simulator
 
 A small, dependency-free browser circuit simulator. Draw circuits on a snap-to-grid
-canvas with DC voltage/current sources, AC sine sources, resistors, capacitors, inductors,
+canvas with DC voltage/current sources, VAC sources (sine, square, triangle, sawtooth, pulse), resistors, capacitors, inductors,
 diodes, Zener diodes, LEDs, NPN/PNP transistors, NMOS/PMOS MOSFETs, op-amps, dependent sources
 (VCVS/VCCS/CCVS/CCCS), switches, transformers, grounds and net labels, then solve the DC operating point (shown live on
 the schematic), run a transient analysis and plot any voltage, current or expression over time, or
@@ -16,7 +16,7 @@ Open `index.html` in a browser — no build step, no server required.
 
 | Action | How |
 | --- | --- |
-| Place a part | Pick it in the toolbar or type its shortcut, then click on the grid: `R` resistor, `C` capacitor, `L` inductor, `VDC` DC voltage, `VSIN` AC sine, `I` DC current, `NPN` / `PNP` transistors, `NMOS` / `PMOS` MOSFETs, `D` diode, `ZD` Zener, `E` LED, `OP` op-amp, `VCVS` `VCCS` `CCVS` `CCCS` dependent sources, `SW` switch, `TR` transformer, `G` ground, `T` label. A short key acts at once (`C` capacitor) and a longer one takes over if you keep typing (`CCVS`). Multi-letter shortcuts are typed in sequence; the hint bar shows what you've typed so far. |
+| Place a part | Pick it in the toolbar or type its shortcut, then click on the grid: `R` resistor, `C` capacitor, `L` inductor, `VDC` DC voltage, `VAC` AC source, `I` DC current, `NPN` / `PNP` transistors, `NMOS` / `PMOS` MOSFETs, `D` diode, `ZD` Zener, `E` LED, `OP` op-amp, `VCVS` `VCCS` `CCVS` `CCCS` dependent sources, `SW` switch, `TR` transformer, `G` ground, `T` label. A short key acts at once (`C` capacitor) and a longer one takes over if you keep typing (`CCVS`). Multi-letter shortcuts are typed in sequence; the hint bar shows what you've typed so far. |
 | Wire | `W`, then drag between points — or click to start, click to add corners; it ends on a terminal/wire, or press Esc / double-click. In Select mode you can also drag straight out of any terminal. |
 | Edit values | Select a part and just start typing a number (or double-click it): a small editor opens on the canvas; Enter applies, Esc cancels. Prefixes work: `4.7k`, `10u`, `2.2M`, `100n`. Transistors edit β, MOSFETs Vth and k, diodes/LEDs Vf, Zeners Vz this way; the AC source has amplitude then frequency (Tab/space between them). All parameters are also in the side panel, which has +/−, ↑/↓ and scroll stepping. |
 | Name nodes | `T` places a label; type its name. Every label with the same name is the same node (no wire needed) and the node uses that name in the results. A label named `GND` is ground. |
@@ -29,7 +29,22 @@ Open `index.html` in a browser — no build step, no server required.
 | Simulate (transient) | Choose **Transient (plots)** in the analysis menu (this stops any live DC run), list expressions in the plot panel, press **Run** (Enter, or Ctrl/⌘+Enter in the box). It solves once, plots, and stops. |
 | Simulate (AC sweep) | Choose **AC sweep (Bode plot)**, set the frequency range, list expressions such as `V(Vo) / V(Vin)`, press **Run**. Transient and AC keep separate expression lists and plots. |
 
-**DC operating point** — capacitors are open circuits and inductors short circuits. AC sine
+**VAC source**: amplitude and frequency inline; in the side panel the waveform (sine — default,
+square ±A, triangle, sawtooth, pulse 0→A), DC offset, phase and duty cycle. The waveform shapes
+the transient; the DC analysis sees the offset; the AC sweep drives with amplitude ∠ phase.
+
+**DC sweep** — choose **DC sweep (plots)**, pick a DC voltage or current source to sweep (start /
+stop / step) and optionally a second source to step (one curve per value, e.g. base current for
+BJT output characteristics). The DC operating point is re-solved at every point; plot any
+expression (`I(D1)`, `Ic(Q1)`, `V(OUT)`) against the swept source. Exported to SPICE as `.dc`.
+
+**Internal capacitances** (side panel only): BJTs have C_je, C_jc and transit time τ_F
+(Cπ = C_je + τ_F·gm, Cμ = C_jc); MOSFETs C_gs and C_gd; diodes/LEDs/Zeners junction capacitance C_j
+and transit time τ_T (diffusion capacitance, reverse recovery). They act in transient and the AC
+sweep, so amplifiers roll off at high frequency (f_T shown in the equivalent-circuit panel). Set
+them to 0 for ideal parts.
+
+**DC operating point** — capacitors are open circuits and inductors short circuits. VAC
 sources have no DC component, so they are 0 V (a short, or left open when in parallel with a DC
 source or inductor).
 
@@ -46,7 +61,8 @@ you get the textbook virtual short; with none it behaves as a comparator.
 **Dependent sources** have a control port on the left and an output port (diamond) on the right:
 VCVS `v = μ·v_x`, VCCS `i = g·v_x`, CCVS `v = r·i_x`, CCCS `i = β·i_x`. Voltage-controlled
 types sense `v_x = V(c+) − V(c−)` (no current drawn); current-controlled types have a built-in
-0 V sense port and `i_x` is the current entering `c+`. Output currents flow from o+ through the
+0 V sense port and positive `i_x` is the current entering `c+` (top) and leaving `c−`, shown by
+the arrows on the sense wire. Output currents flow from o+ through the
 source to o− (SPICE convention).
 
 **Switches** (SPST): **click a switch to open/close it** (or use the Properties button); with a
@@ -80,7 +96,7 @@ what it becomes, with values from the DC operating point:
 | Capacitor | open | short (mid-band) |
 | Inductor | short | open (mid-band) |
 | DC voltage / current source | itself | short (AC ground) / open |
-| AC sine source | short (0 V DC) | itself (vs) |
+| VAC source | its DC offset (0 V → short) | itself (vs) |
 | BJT | V_BE battery + β·I_B source (forward active), V_CE(sat) battery (saturation), open (cutoff) | **hybrid-π**: rπ = β/gm, gm·vπ, ro = V_A/I_C — or **T model**: re = α/gm, α·ie, ro |
 | MOSFET | gate open + I_D source (saturation), R_DS (triode), open (cutoff) | **hybrid-π**: gm·vgs, ro — or **T model**: 1/gm, gm·vgs, ro |
 | Diode / LED / Zener | **constant-voltage drop**: V_D battery (on), V_Z battery (breakdown), open (off) — or **ideal**: short / open | r_d = N·V_T/I_D (r_z in breakdown) — or ideal: short / open |
@@ -92,15 +108,15 @@ show; the AC view hides them (they are DC quantities).
 
 **Transient analysis** uses backward Euler with Newton–Raphson at every time step (so
 transistors work; a step that will not converge is automatically split into smaller ones). It
-starts either from the DC operating point (sine sources at 0 V) or from zero with sources
+starts either from the DC operating point (VAC sources at their offset) or from zero with sources
 switching on at t = 0. "Auto time settings" suggests a stop time and step from the circuit's
 RC / L/R / LC time constants and the sine periods.
 
 **AC sweep** sweeps frequency (logarithmic with N points per decade, or linear with N points)
 across a start–stop range. It first solves the DC operating point, linearises every transistor and
 diode around it (gm, rπ, g_ds, diode r_d), then solves the complex small-signal circuit at each
-frequency: R → 1/R, C → jωC, L → jωL. **Every AC sine source drives with its amplitude at 0°**
-(its own frequency setting is ignored); DC voltage sources are AC shorts and DC current sources AC
+frequency: R → 1/R, C → jωC, L → jωL. **Every VAC source drives with its amplitude at its phase**
+(its own frequency and waveform are ignored); DC voltage sources are AC shorts and DC current sources AC
 opens. A complex expression is drawn as magnitude (dB or linear, solid) plus unwrapped phase
 (degrees, dashed) on a log-frequency axis; expressions that are already real — `db( )`, `mag( )`,
 `ph( )`, `re( )`, `im( )` — are drawn as single curves. Device capacitances aren't modelled, so
@@ -132,7 +148,7 @@ Circuits autosave in the browser; **Export/Import** saves them as JSON (this app
 
 **Export SPICE** downloads `circuit.cir`, a standard SPICE netlist you can run in ngspice, LTspice,
 PSpice or Xyce. Labelled nodes keep their names (other nodes are N1, N2…, ground is 0). Parts map
-to SPICE as: R/C/L; `V … DC` and `I … DC`; the sine source as `V … DC 0 AC A SIN(0 A f)`; BJTs as
+to SPICE as: R/C/L; `V … DC` and `I … DC`; VAC as `V … DC offset AC A φ` with `SIN(…)` or `PULSE(…)` for its waveform; BJTs as
 `Q` with an `NPN`/`PNP` model (IS, BF, BR, VAF — the same equations); MOSFETs as `M d g s s` with a
 LEVEL=1 model (VTO, KP = k, LAMBDA; W = L); diodes, LEDs and Zeners as `D` with IS computed from
 "Vf at If", N, and BV/IBV/NBV for Zeners (SPICE's breakdown curve differs slightly in shape). The

@@ -163,6 +163,10 @@
         };
         for (const p of def.params) {
           const raw = c[p.key];
+          if (p.options) { // choice parameter (e.g. VAC waveform)
+            comp[p.key] = p.options.some((o) => o.value === raw) ? raw : p.default;
+            continue;
+          }
           const v = typeof raw === 'number' ? raw : raw == null ? NaN : CS.units.parseSI(raw);
           comp[p.key] = isFinite(v) ? v : p.default;
         }
@@ -319,6 +323,8 @@
     // ------------------------------------------------------------------ tools
     setTool(tool) {
       this.wireDraw = null;
+      // A drag left over from before (e.g. a lost mouse-up) would hide the placement outline.
+      if (this.drag && this.drag.kind !== 'pan') this.drag = null;
       this.tool = tool;
       if (types[tool]) this.placeRot = types[tool].defaultRot || 0;
       this.updateCursor();
@@ -531,9 +537,24 @@
       cv.addEventListener('dblclick', (e) => this.onDoubleClick(e));
       cv.addEventListener('contextmenu', (e) => e.preventDefault());
       window.addEventListener('keydown', (e) => this.onKeyDown(e));
+      // Track the pointer at window level too, so the placement outline follows the mouse even
+      // if the canvas itself misses move events (overlays, pointer capture, browser quirks).
+      window.addEventListener('pointermove', (e) => this.trackPointer(e), { passive: true });
       window.addEventListener('keyup', (e) => {
         if (e.key === ' ') { this.spaceDown = false; this.updateCursor(); }
       });
+    }
+
+    trackPointer(e) {
+      const r = this.canvas.getBoundingClientRect();
+      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!inside) {
+        if (this.mouse.inside && !this.drag) { this.mouse.inside = false; this.dirty = true; }
+        return;
+      }
+      // over the canvas: keep the outline position current
+      this.updateMouse(e);
+      if (types[this.tool] || this.tool === 'wire' || this.wireDraw) this.dirty = true;
     }
 
     updateMouse(e) {
@@ -793,8 +814,15 @@
 
     // ------------------------------------------------------------------ rendering
     loop() {
-      if (this.dirty) this.render();
+      // Schedule the next frame first, so one bad frame can never stop all future redraws.
       requestAnimationFrame(() => this.loop());
+      if (!this.dirty) return;
+      try {
+        this.render();
+      } catch (err) {
+        this.dirty = false;
+        if (!this.renderErrorShown) { this.renderErrorShown = true; console.error('Render error:', err); }
+      }
     }
 
     /** Screen position (CSS px, relative to the canvas) of a part's center. */
@@ -1027,6 +1055,11 @@
             const [wx, wy] = Comp.localToWorld(c, lx, ly);
             const [ddx, ddy] = Comp.rotatePt(dx, dy, c.rot);
             this.labelText(`${c.name}  ${def.summary(c)}`, this.sx(wx), this.sy(wy), ddx, ddy, pal.text);
+          }
+          for (const ex of lay.extras || []) { // fixed annotations (e.g. the controlling quantity)
+            const [wx, wy] = Comp.localToWorld(c, ex.at[0], ex.at[1]);
+            const [ddx, ddy] = Comp.rotatePt(ex.dir[0], ex.dir[1], c.rot);
+            this.labelText(ex.text, this.sx(wx), this.sy(wy), ddx, ddy, pal.muted);
           }
           const el = R && this.display.currents && R.netlist.elementByCompId.get(c.id);
           if (el) {

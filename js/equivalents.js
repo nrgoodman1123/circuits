@@ -6,7 +6,7 @@
  *   inductor         DC: short           AC: open (mid-band)
  *   DC V source      DC: itself          AC: short (AC ground)
  *   DC I source      DC: itself          AC: open
- *   AC sine source   DC: short (0 V)     AC: itself (vs)
+ *   VAC source       DC: its offset (0 V → short)   AC: itself (vs)
  *   resistor         unchanged
  *   BJT              DC: region model (V_BE battery + β·I_B source / V_CE(sat) / open)
  *                    AC: hybrid-π (rπ, gm·vπ, ro) or T model (re, α·ie, ro)
@@ -187,7 +187,7 @@
       case 'inductor': return mode === 'dc' ? 'short' : 'open';
       case 'vsource': return mode === 'dc' ? 'same' : 'short';
       case 'isource': return mode === 'dc' ? 'same' : 'open';
-      case 'acsource': return mode === 'ac' ? 'same' : x && x.acOpen ? 'open' : 'short';
+      case 'acsource': return mode === 'ac' ? 'same' : x && x.acOpen ? 'open' : x && x.offset ? 'same' : 'short';
       case 'switch': return x && x.closed ? 'short' : 'open';
       default: return 'same';
     }
@@ -197,7 +197,7 @@
     inductor: { dc: 'short', ac: 'open' },
     vsource: { ac: 'AC ground' },
     isource: { ac: 'open' },
-    acsource: { dc: 'short (0 V DC)', dcOpen: 'open' },
+    acsource: { dc: 'short (0 V DC)', dcOpen: 'open' }, // with an offset it is drawn as itself
     switch: { dc: 'switch', ac: 'switch' },
   };
 
@@ -205,7 +205,7 @@
   function draw(ctx, comp, mode, inf, x) {
     const f = family(comp.type);
     if (!f) {
-      const role = simpleRole(comp.type, mode, { ...x, closed: comp.closed });
+      const role = simpleRole(comp.type, mode, { ...x, closed: comp.closed, offset: comp.offset });
       if (role === 'short') { short2(ctx); return true; }
       if (role === 'open') { open2(ctx); return true; }
       return false; // draw the normal symbol
@@ -314,7 +314,7 @@
     const f = family(comp.type);
     const name = comp.name || '';
     if (!f) {
-      const role = simpleRole(comp.type, mode, { ...x, closed: comp.closed });
+      const role = simpleRole(comp.type, mode, { ...x, closed: comp.closed, offset: comp.offset });
       if (role === 'same') return null; // normal labels
       let txt = (ROLE_TEXT[comp.type] || {})[comp.type === 'acsource' && x && x.acOpen && mode === 'dc' ? 'dcOpen' : mode] || role;
       if (comp.type === 'switch') txt = comp.closed ? 'closed → short' : 'open';
@@ -385,8 +385,9 @@
         vsource: { dc: `DC source of ${fv(comp.value, 'V')}.`, ac: 'Short circuit — a DC voltage source is an AC ground.' },
         isource: { dc: `DC source of ${fv(comp.value, 'A')}.`, ac: 'Open circuit — a DC current source has no AC current.' },
         acsource: {
-          dc: x && x.acOpen ? 'Open — it sits across a DC source or inductor, so it is left out of the DC circuit.' : 'Short circuit — a sine source has 0 V DC.',
-          ac: `Small-signal source vs with amplitude ${fv(comp.value, 'V')}.`,
+          dc: x && x.acOpen ? 'Open — it sits across a DC source or inductor, so it is left out of the DC circuit.'
+            : comp.offset ? `DC source equal to its offset, ${fv(comp.offset, 'V')}.` : 'Short circuit — a VAC with no offset has 0 V DC.',
+          ac: `Small-signal source vs = ${fv(comp.value, 'V')} ∠ ${(comp.phase || 0)}° (its waveform only matters in transient).`,
         },
         switch: {
           dc: comp.closed ? `Closed → short (R_on = ${fv(comp.ron, 'Ω')}).` : 'Open → open circuit.',
@@ -421,7 +422,8 @@
       if (inf.on === 'off') return ['Off → open circuit (r_d → ∞).'];
       if (model === 'ideal') return [inf.on === 'breakdown' ? 'Breakdown → short circuit (ideal Zener, r_z = 0).' : 'On → short circuit (ideal diode, r_d = 0).'];
       if (inf.on === 'breakdown') return [`Zener resistance r_z = N_BV·V_T / I_Z = ${fv(inf.rd, 'Ω')}`, `(V_T = ${fv(VT, 'V')}, I_Z = ${fv(Math.abs(inf.id), 'A')})`];
-      return [`Small-signal resistance r_d = N·V_T / I_D = ${fv(inf.rd, 'Ω')}`, `(V_T = ${fv(VT, 'V')}, I_D = ${fv(Math.abs(inf.id), 'A')})`];
+      return [`Small-signal resistance r_d = N·V_T / I_D = ${fv(inf.rd, 'Ω')}`, `(V_T = ${fv(VT, 'V')}, I_D = ${fv(Math.abs(inf.id), 'A')})`,
+        `In parallel at high frequency: C_d = C_j + τ_T / r_d = ${fv((comp.cj || 0) + (comp.tt || 0) / inf.rd, 'F')}`];
     }
     if (f === 'bjt') {
       if (mode === 'dc') {
@@ -435,12 +437,14 @@
             (pnp ? ' (flowing out of the collector)' : ' (into the collector)'));
         return lines;
       }
+      const cpi = comp.cje + comp.tf * inf.gm, cmu = comp.cjc;
       const lines = [
         `gm = I_C / V_T = ${fv(inf.gm, 'S')}  (I_C = ${fv(Math.abs(inf.ic), 'A')})`,
         model === 't'
           ? `re = α / gm = ${fv(inf.re, 'Ω')}  (α = β/(β+1) = ${inf.alpha.toFixed(4)})`
           : `rπ = β / gm = ${fv(inf.rpi, 'Ω')}  (β = ${inf.beta.toFixed(1)})`,
         isFinite(inf.ro) ? `ro = V_A / I_C = ${fv(inf.ro, 'Ω')}` : 'ro = ∞ (no Early effect: VAF = 0)',
+        `High-frequency model adds Cπ = C_je + τ_F·gm = ${fv(cpi, 'F')} (B–E) and Cμ = ${fv(cmu, 'F')} (B–C); f_T = gm / 2π(Cπ+Cμ) = ${fv(inf.gm / (2 * Math.PI * (cpi + cmu)), 'Hz')}. They are open at mid-band (drawn view).`,
       ];
       if (inf.region !== 'Forward active') lines.push(`Note: the transistor is in ${inf.region.toLowerCase()}, so the small-signal model is not an amplifier model here.`);
       return lines;
@@ -458,6 +462,7 @@
       inf.region.startsWith('Triode')
         ? `ro = 1 / g_ds = ${fv(inf.ro, 'Ω')} (channel resistance in triode)`
         : isFinite(inf.ro) ? `ro = 1 / (λ·I_D) = ${fv(inf.ro, 'Ω')}` : 'ro = ∞ (λ = 0)',
+      `High-frequency model adds C_gs = ${fv(comp.cgs, 'F')} and C_gd = ${fv(comp.cgd, 'F')}; f_T = gm / 2π(C_gs+C_gd) = ${fv(inf.gm / (2 * Math.PI * (comp.cgs + comp.cgd)), 'Hz')}.`,
     ];
     if (inf.region !== 'Saturation') lines.push(`Note: the MOSFET is in ${inf.region.toLowerCase()}, not saturation, so it is not acting as an amplifier.`);
     return lines;

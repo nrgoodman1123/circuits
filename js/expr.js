@@ -180,7 +180,10 @@
    */
   function compile(ast, R) {
     if ('num' in ast) { const v = ast.num; return { at: () => v, unit: null }; }
-    if (ast.time) return { at: (k) => R.time(k), unit: 's' };
+    if (ast.time) {
+      if (R.noTime) throw new ExprError('t (time) is only available in transient analysis');
+      return { at: (k) => R.time(k), unit: 's' };
+    }
     if (ast.freq || ast.omega || ast.imag) {
       throw new ExprError(`${ast.imag ? 'j' : ast.freq ? 'f' : 'w'} is only available in AC analysis`);
     }

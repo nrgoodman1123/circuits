@@ -169,7 +169,10 @@
       center: [2, 0],
       params: [{ key: 'value', label: `${d.what} (${vo ? 'V' : 'I'}_out = ${d.sym}·${ctrlLabel})`, short: d.sym, unit: d.unit, default: d.def, step: stepE12, validate: fin(d.what) }],
       summary: (c) => `${vo ? 'v' : 'i'} = ${fmt(c.value, d.unit === 'V/V' || d.unit === 'A/A' ? '' : d.unit)}·${ctrlLabel}`,
-      labelLayout: { name: [4.4, 0, 1, 0], currents: [] },
+      labelLayout: {
+        name: [4.4, 0, 1, 0], currents: [],
+        extras: [{ at: [vc ? 1.05 : 0.95, 0], dir: [1, 0], text: vc ? 'v_x' : 'i_x' }],
+      },
       draw(ctx, comp) {
         // control port
         if (vc) {
@@ -179,7 +182,9 @@
           ctx.lineWidth = lw;
         } else {
           ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(0.7, -2); ctx.lineTo(0.7, 2); ctx.lineTo(0, 2); ctx.stroke();
-          arrowHead(ctx, 0.7, 0.35, 0, 1, 0.3); // sensed current flows down
+          // positive i_x: into c+ (top), down through the sense port, out of c− (bottom)
+          arrowHead(ctx, 0.7, 0.55, 0, 1, 0.45);
+          arrowHead(ctx, 0.45, -2, 1, 0, 0.3);
         }
         // output port with a diamond (dependent) source
         ctx.beginPath(); ctx.moveTo(4, -2); ctx.lineTo(3, -2); ctx.lineTo(3, -0.75); ctx.stroke();

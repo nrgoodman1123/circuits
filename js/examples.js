@@ -141,6 +141,56 @@
       ),
     },
     {
+      id: 'diode-iv', name: 'Diode I–V curve (DC sweep)',
+      sim: { analysis: 'dcsweep', dcsweep: { src: 'V1', start: '-2', stop: '5', step: '10m', src2: '', exprs: ['I(D1)', 'V(VD)'] } },
+      circuit: circuit(
+        [
+          ['vsource', -2, 6, 1, 1, 'V1'], ['ground', -2, 10, 0],
+          ['resistor', 2, 2, 0, 100, 'R1'],
+          ['diode', 6, 2, 1, 0.7, 'D1'], ['ground', 6, 6, 0], ['label', 9, 2, 0, undefined, 'VD'],
+        ],
+        [[-2, 6, -2, 2], [-2, 2, 2, 2], [6, 2, 9, 2]],
+      ),
+    },
+    {
+      id: 'bjt-curves', name: 'NPN output characteristics (DC sweep)',
+      sim: { analysis: 'dcsweep', dcsweep: { src: 'VCE', start: '0', stop: '10', step: '50m', src2: 'IB', start2: '10u', stop2: '50u', step2: '10u', exprs: ['Ic(Q1)'] } },
+      circuit: circuit(
+        [
+          ['isource', 0, 8, 3, 20e-6, 'IB'], ['ground', 0, 8, 0],
+          ['npn', 6, 4, 0, 100, 'Q1', { br: 1, is: 1e-14, vaf: 50 }], ['ground', 8, 6, 0],
+          ['vsource', 14, 2, 1, 5, 'VCE'], ['ground', 14, 6, 0],
+        ],
+        [[0, 4, 6, 4], [8, 2, 14, 2]],
+      ),
+    },
+    {
+      id: 'nmos-vtc', name: 'NMOS inverter transfer curve (DC sweep)',
+      sim: { analysis: 'dcsweep', dcsweep: { src: 'VIN', start: '0', stop: '5', step: '10m', src2: '', exprs: ['V(OUT)', 'Id(M1)'] } },
+      circuit: circuit(
+        [
+          ['vsource', -8, 6, 1, 5, 'VDD'], ['ground', -8, 10, 0], ['label', -8, 4, 0, undefined, 'VDD'],
+          ['vsource', -2, 6, 1, 0, 'VIN'], ['ground', -2, 10, 0],
+          ['nmos', 4, 6, 0, 1, 'M1', { k: 1e-3, lambda: 0 }], ['ground', 6, 8, 0],
+          ['resistor', 6, 0, 1, 10000, 'RD'], ['label', 6, 0, 0, undefined, 'VDD'],
+          ['label', 9, 4, 0, undefined, 'OUT'],
+        ],
+        [[-8, 6, -8, 4], [-2, 6, 4, 6], [6, 4, 9, 4]],
+      ),
+    },
+    {
+      id: 'square-rc', name: 'Square wave into RC (transient)',
+      sim: { analysis: 'tran', tStop: '3m', dt: '2u', start: 'op', exprs: ['V(Vin)', 'V(Vo)', 'I(C1)'] },
+      circuit: circuit(
+        [
+          ['acsource', 2, 4, 1, 5, 'V1', { freq: 1000, wave: 'square', offset: 0, phase: 0, duty: 50 }],
+          ['resistor', 2, 2, 0, 1000, 'R1'], ['capacitor', 8, 2, 1, 100e-9, 'C1'], ['ground', 2, 8, 0],
+          ['label', 2, 2, 2, undefined, 'Vin'], ['label', 8, 2, 0, undefined, 'Vo'],
+        ],
+        [[2, 4, 2, 2], [6, 2, 8, 2], [8, 6, 8, 8], [2, 8, 8, 8]],
+      ),
+    },
+    {
       id: 'rc-tran', name: 'RC charging (transient)',
       sim: { analysis: 'tran', tStop: '5m', dt: '5u', start: 'zero', exprs: ['V(OUT)', 'I(C1)'] },
       circuit: circuit(

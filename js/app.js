@@ -21,8 +21,9 @@
     netlist: null,
     error: null,
     runPending: false,
-    exprs: { tran: '', ac: '' },   // plot expressions per analysis
-    plots: { tran: null, ac: null }, // last plot per analysis
+    exprs: { tran: '', ac: '', dcsweep: '' },       // plot expressions per analysis
+    plots: { tran: null, ac: null, dcsweep: null }, // last plot per analysis
+    dcs: { src: '', src2: '' },                     // DC sweep source names
     view: 'circuit',    // schematic view: 'circuit' | 'dc' equivalent | 'ac' equivalent
     eqData: null,       // operating-point info for equivalent circuits (per netlist)
     eqPending: false,
@@ -36,6 +37,7 @@
       if (state.simActive) scheduleRun();
       if (state.view !== 'circuit') scheduleEquivalent();
       if (isPlotMode(state.analysis)) {
+        if (state.analysis === 'dcsweep') updateSweepSources();
         updateExprNames();
         for (const m of PLOT_MODES) if (state.plots[m]) state.plots[m].stale = true;
         if (state.plots[state.analysis]) $('plot-stale').hidden = false;
@@ -161,7 +163,7 @@
   }
 
   const EQ_NOTES = {
-    dc: 'DC equivalent — capacitors open, inductors shorted, sine sources 0 V; transistors and diodes are replaced by their DC models at the operating point.',
+    dc: 'DC equivalent — capacitors open, inductors shorted, VAC sources at their DC offset (usually 0 V); transistors and diodes are replaced by their DC models at the operating point.',
     ac: 'AC small-signal equivalent — capacitors shorted, inductors open, DC voltage sources → AC ground, DC current sources → open; transistors and diodes are replaced by their small-signal models.',
   };
 
@@ -281,7 +283,7 @@
   }
 
   // ------------------------------------------------------------------ transient
-  const PLOT_MODES = ['tran', 'ac'];
+  const PLOT_MODES = ['tran', 'ac', 'dcsweep'];
   const isPlotMode = (a) => PLOT_MODES.includes(a);
 
   /** Switch analysis. Leaving DC stops the live run; transient and AC each keep their own
@@ -296,12 +298,15 @@
     $('tran-panel').hidden = !plotMode;
     $('tran-settings').hidden = a !== 'tran';
     $('ac-settings').hidden = a !== 'ac';
+    $('dcs-settings').hidden = a !== 'dcsweep';
+    if (a === 'dcsweep') updateSweepSources();
     $('dc-note').hidden = plotMode;
     $('dc-display').hidden = plotMode;
     $('dc-legend').hidden = plotMode;
     if (plotMode) {
       $('tran-exprs').value = state.exprs[a] || '';
-      $('tran-exprs').placeholder = a === 'ac' ? 'V(Vo) / V(Vin)\ndb(V(OUT))\nI(R1)' : 'V(OUT)\nI(R1)\nV(Vin) / V(Vo)';
+      $('tran-exprs').placeholder = a === 'ac' ? 'V(Vo) / V(Vin)\ndb(V(OUT))\nI(R1)'
+        : a === 'dcsweep' ? 'I(D1)\nIc(Q1)\nV(OUT)' : 'V(OUT)\nI(R1)\nV(Vin) / V(Vo)';
       showExprErrors([]);
       const last = state.plots[a];
       if (last) plot.setData(last.xs, last.traces, last.opts); else plot.clear();
@@ -318,6 +323,7 @@
     if (!silent) {
       setStatus(a === 'tran' ? 'Transient mode: write expressions such as V(OUT) or I(R1), then press Run.'
         : a === 'ac' ? 'AC sweep mode: write expressions such as V(Vo)/V(Vin), set the frequency range, then press Run.'
+        : a === 'dcsweep' ? 'DC sweep mode: pick a DC source to sweep, write expressions such as I(D1) or V(OUT), then press Run.'
           : 'DC mode: press Run to solve the operating point.', 'info');
     }
   }
@@ -462,8 +468,73 @@
   }
 
   /** Run whichever plot analysis is selected. */
+  // ------------------------------------------------------------------ DC sweep
+  const sweepable = () => editor.netlist.elements.filter((el) => el.comp.type === 'vsource' || el.comp.type === 'isource');
+
+  /** Fill the two source dropdowns (by part name) and keep the current choices. */
+  function updateSweepSources() {
+    const els = sweepable();
+    const opt = (el) => `<option value="${esc(el.comp.name)}">${esc(el.comp.name)} — ${el.comp.type === 'vsource' ? 'DC voltage' : 'DC current'} (now ${esc(formatSI(el.comp.value, el.comp.type === 'vsource' ? 'V' : 'A', 3))})</option>`;
+    const s1 = $('dcs-src'), s2 = $('dcs-src2');
+    s1.innerHTML = els.length ? els.map(opt).join('') : '<option value="">(add a DC voltage or current source)</option>';
+    s2.innerHTML = '<option value="">None</option>' + els.map(opt).join('');
+    if (els.some((el) => el.comp.name === state.dcs.src)) s1.value = state.dcs.src;
+    else if (els.length) state.dcs.src = s1.value = els[0].comp.name;
+    s2.value = els.some((el) => el.comp.name === state.dcs.src2) && state.dcs.src2 !== state.dcs.src ? state.dcs.src2 : '';
+    state.dcs.src2 = s2.value;
+    $('dcs-second').hidden = !s2.value;
+  }
+
+  /** Run the DC sweep once and plot each expression against the swept source. */
+  function runDCSweep() {
+    const nl = editor.netlist;
+    showExprErrors([]);
+    try {
+      checkCircuit(nl);
+      updateSweepSources();
+      const find = (name) => sweepable().find((el) => el.comp.name === name);
+      const el1 = find($('dcs-src').value);
+      if (!el1) throw new CircuitError('Pick a DC voltage or current source to sweep (add one to the circuit first).');
+      const vals = (a, b, c) => CS.solver.sweepValues(parseSI($(a).value), parseSI($(b).value), parseSI($(c).value));
+      const inner = { el: el1, values: vals('dcs-start', 'dcs-stop', 'dcs-step') };
+      const el2 = $('dcs-src2').value ? find($('dcs-src2').value) : null;
+      if (el2 === el1) throw new CircuitError('The second source must be different from the swept one.');
+      const outer = el2 ? { el: el2, values: vals('dcs-start2', 'dcs-stop2', 'dcs-step2') } : null;
+
+      const data = {};
+      const resolver = { ...CS.expr.makeResolver(nl, data), noTime: true };
+      const compiled = compileExprs(CS.expr.compile, resolver);
+      const t0 = performance.now();
+      const res = CS.solver.dcSweep(nl, { inner, outer });
+      const n = res.x.length, traces = [];
+      const unitOf = (el) => (el.comp.type === 'vsource' ? 'V' : 'A');
+      res.runs.forEach((run, o) => {
+        Object.assign(data, run, { times: res.x });
+        compiled.forEach((c, i) => {
+          const values = new Float64Array(n);
+          for (let k = 0; k < n; k++) values[k] = c.at(k);
+          const tag = outer ? `  (${el2.comp.name} = ${formatSI(res.outer[o], unitOf(el2), 3)})` : '';
+          traces.push({
+            label: c.text + tag, unit: c.unit || '', values,
+            color: TRACE_COLORS[(outer ? o : i) % TRACE_COLORS.length], dashed: !!outer && i > 0,
+          });
+        });
+      });
+      showPlot('dcsweep', res.x, traces, { log: false, unit: unitOf(el1), symbol: el1.comp.name });
+      const ms = (performance.now() - t0).toFixed(0);
+      setStatus(`DC sweep of ${el1.comp.name}: ${n.toLocaleString()} points` +
+        (outer ? ` × ${res.outer.length} values of ${el2.comp.name}` : '') + ` solved in ${ms} ms. Hover the plot to read values.`, 'ok');
+    } catch (e) {
+      reportRunError(e);
+    }
+    state.simActive = false;
+    updateSimUI();
+  }
+
   function runPlot() {
-    if (state.analysis === 'ac') runAC(); else runTransient();
+    if (state.analysis === 'ac') runAC();
+    else if (state.analysis === 'dcsweep') runDCSweep();
+    else runTransient();
   }
 
   function addExpr(text) {
@@ -513,7 +584,8 @@
     run.textContent = live ? '■ Stop' : '▶ Run';
     run.classList.toggle('running', live);
     run.title = state.analysis === 'tran' ? 'Run the transient analysis and plot (Enter)'
-      : state.analysis === 'ac' ? 'Run the AC sweep and plot (Enter)' : 'Run / stop simulation (Enter)';
+      : state.analysis === 'ac' ? 'Run the AC sweep and plot (Enter)'
+        : state.analysis === 'dcsweep' ? 'Run the DC sweep and plot (Enter)' : 'Run / stop simulation (Enter)';
   }
 
   function run() {
@@ -538,7 +610,7 @@
       return;
     }
     if (isPlotMode(state.analysis)) {
-      box.innerHTML = `<p class="muted">${state.analysis === 'ac' ? 'AC sweep' : 'Transient'} results are shown as plots below the schematic. Switch to <b>DC operating point</b> to see live voltages and currents on the circuit.</p>`;
+      box.innerHTML = `<p class="muted">${{ ac: 'AC sweep', dcsweep: 'DC sweep', tran: 'Transient' }[state.analysis]} results are shown as plots below the schematic. Switch to <b>DC operating point</b> to see live voltages and currents on the circuit.</p>`;
       return;
     }
     if (!resultsAvailable()) {
@@ -594,7 +666,7 @@
         // Same part still shown: refresh values in place so focus/caret survive.
         const sync = (id, v) => { const el = $(id); if (el && document.activeElement !== el) { el.value = v; el.classList.remove('invalid'); } };
         sync('p-name', c.name);
-        for (const p of def.params) sync('p-param-' + p.key, formatInput(c[p.key]));
+        for (const p of def.params) sync('p-param-' + p.key, p.options ? c[p.key] : formatInput(c[p.key]));
         updatePropResults();
         return;
       }
@@ -608,6 +680,11 @@
         html += `<p class="muted small">Every label with the same name is the same node (no wire needed), and the node uses this name in the results. Name a label <b>GND</b> to connect it to ground.</p>`;
       }
       for (const p of def.params) {
+        if (p.options) { // choice parameter → dropdown
+          html += `<label class="field"><span>${esc(p.label)}</span><select id="p-param-${p.key}" data-key="${p.key}">${p.options.map((o) =>
+            `<option value="${esc(o.value)}"${o.value === c[p.key] ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
+          continue;
+        }
         const stepBtns = p.inline !== false;
         html += `<label class="field"><span>${esc(p.label)}</span>
           <div class="value-row">${stepBtns ? `<button class="step" data-key="${p.key}" data-dir="-1" title="Previous value">−</button>` : ''}
@@ -699,6 +776,10 @@
     const comp = () => editor.getComp(id) || {};
     for (const p of def.params) {
       const inp = $('p-param-' + p.key);
+      if (p.options) {
+        inp.addEventListener('change', () => { if (inp.value !== comp()[p.key]) editor.updateComponent(id, { [p.key]: inp.value }); });
+        continue;
+      }
       const apply = (text) => {
         const r = checkParam(p, text);
         inp.classList.toggle('invalid', !!r.err);
@@ -775,7 +856,7 @@
 
   /**
    * Small editor next to the part. For parts it edits the inline parameters (β for transistors,
-   * amplitude + frequency for the sine source...); for labels it edits the node name.
+   * amplitude + frequency for VAC...); for labels it edits the node name.
    * `firstChar` is the key the user started typing with.
    */
   function openInlineEditor(comp, firstChar) {
@@ -911,6 +992,11 @@
         fStart: $('ac-fstart').value, fStop: $('ac-fstop').value, points: $('ac-points').value,
         sweep: $('ac-sweep').value, mag: $('ac-mag').value, exprs: state.exprs.ac,
       },
+      dcsweep: {
+        src: state.dcs.src, start: $('dcs-start').value, stop: $('dcs-stop').value, step: $('dcs-step').value,
+        src2: state.dcs.src2, start2: $('dcs-start2').value, stop2: $('dcs-stop2').value, step2: $('dcs-step2').value,
+        exprs: state.exprs.dcsweep,
+      },
     };
   }
   function applySimSettings(sim) {
@@ -928,9 +1014,13 @@
     if (ac.mag === 'db' || ac.mag === 'lin') $('ac-mag').value = ac.mag;
     updateAcPointsLabel();
     state.exprs.ac = lines(ac.exprs);
-    state.plots = { tran: null, ac: null };
+    const dcs = sim.dcsweep || {};
+    for (const k of ['start', 'stop', 'step', 'start2', 'stop2', 'step2']) if (dcs[k] != null) $('dcs-' + k).value = dcs[k];
+    state.dcs = { src: dcs.src || '', src2: dcs.src2 || '' };
+    state.exprs.dcsweep = lines(dcs.exprs);
+    state.plots = { tran: null, ac: null, dcsweep: null };
     state.analysis = 'dc'; // so setAnalysis does not copy the old textarea over the loaded lists
-    setAnalysis(['tran', 'ac'].includes(sim.analysis) ? sim.analysis : 'dc', { silent: true });
+    setAnalysis(['tran', 'ac', 'dcsweep'].includes(sim.analysis) ? sim.analysis : 'dc', { silent: true });
   }
   function save() {
     try {
@@ -1002,7 +1092,7 @@
       const n = nl.elements.length;
       setStatus(warnings.length
         ? `Exported circuit.cir with warnings: ${warnings.join(' ')}`
-        : `Exported circuit.cir — SPICE netlist with ${n} part${n === 1 ? '' : 's'} (.${state.analysis === 'dc' ? 'op' : state.analysis} analysis).`,
+        : `Exported circuit.cir — SPICE netlist with ${n} part${n === 1 ? '' : 's'} (.${{ dc: 'op', dcsweep: 'dc' }[state.analysis] || state.analysis} analysis).`,
       warnings.length ? 'warn' : 'ok');
     };
     $('btn-import').onclick = () => $('file-input').click();
@@ -1027,13 +1117,17 @@
     $('btn-run').onclick = run;
     document.querySelectorAll('#view-toggle [data-view]').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
     $('analysis').addEventListener('change', () => setAnalysis($('analysis').value));
-    for (const id of ['t-stop', 't-step', 't-start', 'ac-fstart', 'ac-fstop', 'ac-points', 'ac-sweep', 'ac-mag']) {
+    for (const [id, key] of [['dcs-src', 'src'], ['dcs-src2', 'src2']]) {
+      $(id).addEventListener('change', () => { state.dcs[key] = $(id).value; updateSweepSources(); save(); });
+    }
+    for (const id of ['t-stop', 't-step', 't-start', 'ac-fstart', 'ac-fstop', 'ac-points', 'ac-sweep', 'ac-mag',
+      'dcs-start', 'dcs-stop', 'dcs-step', 'dcs-start2', 'dcs-stop2', 'dcs-step2']) {
       $(id).addEventListener('change', () => save());
       $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); runPlot(); } });
     }
     $('btn-auto').onclick = () => {
       const est = CS.solver.estimateTimeScale(editor.netlist);
-      if (!est) { setStatus('Nothing to estimate from: no capacitors, inductors or sine sources. Pick a stop time yourself.', 'warn'); return; }
+      if (!est) { setStatus('Nothing to estimate from: no capacitors, inductors or VAC sources. Pick a stop time yourself.', 'warn'); return; }
       $('t-stop').value = formatInput(est.tStop, 3);
       $('t-step').value = formatInput(est.dt, 3);
       save();

@@ -4,7 +4,7 @@
  * Mapping of this simulator's parts to SPICE:
  *   resistor / capacitor / inductor   R / C / L
  *   DC voltage / DC current           V … DC v  /  I … DC i  (SPICE: current flows n+ → source → n−, same as here)
- *   AC sine                           V … DC 0 AC A SIN(0 A f)   (AC A = sweep excitation for .ac)
+ *   VAC                               V … DC offset AC A φ SIN(…) / PULSE(…) by waveform
  *   NPN / PNP                         Q c b e model;  .model NPN/PNP (IS BF BR [VAF])  — same Ebers–Moll equations
  *   NMOS / PMOS                       M d g s s model W=L;  .model NMOS/PMOS (LEVEL=1 VTO KP LAMBDA) — KP = k
  *   diode / Zener / LED               D a k model;  .model D (IS N [BV IBV NBV]); IS from "Vf at If"
@@ -44,6 +44,22 @@
     npn: 'Q', pnp: 'Q', nmos: 'M', pmos: 'M', diode: 'D', zener: 'D', led: 'D',
     opamp: 'E', vcvs: 'E', vccs: 'G', ccvs: 'H', cccs: 'F', switch: 'R', transformer: 'E',
   };
+
+  const diodeCaps = (c) => (c.cj > 0 ? ` CJO=${num(c.cj)} M=0` : '') + (c.tt > 0 ? ` TT=${num(c.tt)}` : '');
+
+  /** VAC waveform → SPICE SIN / PULSE source (offset, amplitude, frequency, phase, duty). */
+  function vacWave(c) {
+    const A = c.value, off = c.offset || 0, f = c.freq, T = 1 / f, duty = (c.duty == null ? 50 : c.duty) / 100;
+    const delay = (-(c.phase || 0) / 360) * T; // phase shifts the start of the waveform
+    const td = num(((delay % T) + T) % T), edge = num(T / 1000);
+    switch (c.wave) {
+      case 'square': return `PULSE(${num(off - A)} ${num(off + A)} ${td} ${edge} ${edge} ${num(duty * T)} ${num(T)})`;
+      case 'pulse': return `PULSE(${num(off)} ${num(off + A)} ${td} ${edge} ${edge} ${num(duty * T)} ${num(T)})`;
+      case 'triangle': return `PULSE(${num(off - A)} ${num(off + A)} ${num(((((delay - T / 4) % T) + T) % T))} ${num(T / 2)} ${num(T / 2)} 0 ${num(T)})`;
+      case 'sawtooth': return `PULSE(${num(off - A)} ${num(off + A)} ${num(((((delay - T / 2) % T) + T) % T))} ${num(T * 0.999)} ${num(T / 1000)} 0 ${num(T)})`;
+      default: return `SIN(${num(off)} ${num(A)} ${num(f)} 0 0 ${num(c.phase || 0)})`;
+    }
+  }
 
   function diodeIS(c, vf) {
     return c.ifr / (Math.exp(vf / (c.n * VT)) - 1);
@@ -105,8 +121,10 @@
     const notes = [];
     const acOpen = CS.solver.acSourcesToOpen(nl);
 
+    const exportName = new Map();
     for (const el of nl.elements) {
       const c = el.comp, name = elName(el);
+      exportName.set(el, name);
       switch (c.type) {
         case 'resistor':
         case 'capacitor':
@@ -120,7 +138,7 @@
           elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} DC ${num(c.value)}`);
           break;
         case 'acsource':
-          elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} DC 0 AC ${num(c.value)} SIN(0 ${num(c.value)} ${num(c.freq)})`);
+          elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} DC ${num(c.offset || 0)} AC ${num(c.value)} ${num(c.phase || 0)} ${vacWave(c)}`);
           if (acOpen.has(el)) {
             notes.push(`${name} is in parallel with a DC source or inductor. This simulator leaves it open for DC, but SPICE will report a voltage-source loop.`);
           }
@@ -129,6 +147,9 @@
         case 'pnp': {
           const p = [`IS=${num(c.is)}`, `BF=${num(c.value)}`, `BR=${num(c.br)}`];
           if (c.vaf > 0) p.push(`VAF=${num(c.vaf)}`);
+          if (c.cje > 0) p.push(`CJE=${num(c.cje)}`, 'MJE=0'); // constant junction capacitances, as here
+          if (c.cjc > 0) p.push(`CJC=${num(c.cjc)}`, 'MJC=0');
+          if (c.tf > 0) p.push(`TF=${num(c.tf)}`);
           const m = model(c.type === 'npn' ? 'QNPN' : 'QPNP', c.type.toUpperCase(), p.join(' '));
           elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} ${N(el, 2)} ${m}`);
           break;
@@ -137,21 +158,23 @@
         case 'pmos': {
           const vto = c.type === 'nmos' ? c.value : -c.value;
           const m = model(c.type === 'nmos' ? 'NMOD' : 'PMOD', c.type.toUpperCase(),
-            `LEVEL=1 VTO=${num(vto)} KP=${num(c.k)} LAMBDA=${num(c.lambda)}`);
+            `LEVEL=1 VTO=${num(vto)} KP=${num(c.k)} LAMBDA=${num(c.lambda)}` +
+            // overlap capacitances are per metre of width: W = 10 µm
+            (c.cgs > 0 ? ` CGSO=${num(c.cgs / 10e-6)}` : '') + (c.cgd > 0 ? ` CGDO=${num(c.cgd / 10e-6)}` : ''));
           // body tied to source; W = L so that KP·W/L equals this simulator's k
           elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} ${N(el, 2)} ${N(el, 2)} ${m} W=10u L=10u`);
           break;
         }
         case 'diode':
         case 'led': {
-          const m = model(c.type === 'led' ? 'LEDMOD' : 'DMOD', 'D', `IS=${num(diodeIS(c, c.value))} N=${num(c.n)}`);
+          const m = model(c.type === 'led' ? 'LEDMOD' : 'DMOD', 'D', `IS=${num(diodeIS(c, c.value))} N=${num(c.n)}${diodeCaps(c)}`);
           elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} ${m}` +
             (c.type === 'led' ? `   ; LED ${num(c.wl)}nm, Vf=${num(c.value)}V @ ${num(c.ifr)}A, lit above ${num(c.ion)}A` : ''));
           break;
         }
         case 'zener': {
           const p = `IS=${num(diodeIS(c, c.vf))} N=${num(c.n)} BV=${num(c.value)} IBV=${num(c.izt)}` +
-            (c.nbv !== 1 ? ` NBV=${num(c.nbv)}` : '');
+            (c.nbv !== 1 ? ` NBV=${num(c.nbv)}` : '') + diodeCaps(c);
           const m = model('ZMOD', 'D', p);
           elementLines.push(`${name} ${N(el, 0)} ${N(el, 1)} ${m}`);
           break;
@@ -219,15 +242,22 @@
     const acLine = f1 > 0 && f2 > f1 && pts >= 1
       ? `.ac ${ac.sweep === 'lin' ? 'lin' : 'dec'} ${Math.round(pts)} ${num(f1)} ${num(f2)}`
       : '.ac dec 50 10 1Meg';
+    const ds = sim.dcsweep || {};
+    const swName = (n) => { const el = nl.elements.find((e) => e.comp.name === n); return el ? exportName.get(el) : null; };
+    const s1 = swName(ds.src), s2 = ds.src2 ? swName(ds.src2) : null;
+    const dcPart = (nm, a, b, c) => `${nm} ${num(units.parseSI(a))} ${num(units.parseSI(b))} ${num(units.parseSI(c))}`;
+    const dcLine = s1 ? `.dc ${dcPart(s1, ds.start, ds.stop, ds.step)}${s2 ? ' ' + dcPart(s2, ds.start2, ds.stop2, ds.step2) : ''}` : null;
     // The selected analysis is active; the others are left commented out for quick switching.
-    const active = sim.analysis === 'tran' ? 'tran' : sim.analysis === 'ac' ? 'ac' : 'op';
-    for (const [kind, line] of [['op', '.op'], ['tran', tranLine], ['ac', acLine]]) {
+    const active = { tran: 'tran', ac: 'ac', dcsweep: 'dc' }[sim.analysis] || 'op';
+    const analyses = [['op', '.op'], ['tran', tranLine], ['ac', acLine]];
+    if (dcLine) analyses.push(['dc', dcLine]);
+    for (const [kind, line] of analyses) {
       lines.push(kind === active ? line : `* ${line}`);
       if (kind === active && kind === 'tran' && sim.start === 'zero') {
         lines.push('* UIC: start from zero (no DC operating point), like "Start from: Zero" here.');
       }
     }
-    const exprText = active === 'ac' ? ac.exprs : active === 'tran' ? sim.exprs : '';
+    const exprText = active === 'ac' ? ac.exprs : active === 'tran' ? sim.exprs : active === 'dc' ? ds.exprs : '';
     const exprs = String(exprText || '').split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
     if (exprs.length) {
       lines.push('* Plot expressions used in Circuit Simulator (node names above):');

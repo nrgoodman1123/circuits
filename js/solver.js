@@ -168,17 +168,17 @@
   }
 
   /** DC operating point into `state` (mutated). Returns { frame, method }. */
-  function solveOP(netlist, acOpen, state) {
+  function solveOP(netlist, acOpen, state, extra = {}) {
     const nonlin = netlist.elements.filter((el) => el.def.nonlinear);
-    if (!nonlin.length) return { frame: solveFrame(netlist, { kind: 'dc', acOpen }, state), method: 'linear' };
+    if (!nonlin.length) return { frame: solveFrame(netlist, { kind: 'dc', acOpen, ...extra }, state), method: 'linear' };
     const saved = state.map((s) => ({ ...s }));
-    let f = newton(netlist, { kind: 'dc', acOpen }, state, nonlin, MAX_NEWTON);
+    let f = newton(netlist, { kind: 'dc', acOpen, ...extra }, state, nonlin, MAX_NEWTON);
     if (f) return { frame: f, method: 'newton' };
     // Source stepping: ramp all sources up from 0, reusing each solution as the next start point.
     saved.forEach((s, i) => Object.assign(state[i], s));
     const steps = 20;
     for (let k = 1; k <= steps; k++) {
-      f = newton(netlist, { kind: 'dc', acOpen, srcScale: k / steps }, state, nonlin, MAX_NEWTON);
+      f = newton(netlist, { kind: 'dc', acOpen, ...extra, srcScale: k / steps }, state, nonlin, MAX_NEWTON);
       if (!f) {
         throw new CircuitError('The transistor circuit did not converge to a DC operating point. ' +
           'Check the transistor connections and that bias resistors are reasonable.');
@@ -232,6 +232,54 @@
       acOpened: [...acOpen],
       state, // converged operating point of nonlinear parts (used for small-signal models)
     };
+  }
+
+  /** start, stop, step → values (inclusive of stop when it lands on the grid). */
+  function sweepValues(start, stop, step) {
+    if (![start, stop, step].every(isFinite)) throw new CircuitError('Sweep start, stop and step must be numbers.');
+    if (step === 0) throw new CircuitError('The sweep step cannot be 0.');
+    if ((stop - start) * step < 0) step = -step; // step towards stop
+    const n = Math.floor((stop - start) / step + 1e-9) + 1;
+    if (n > 20000) throw new CircuitError(`That sweep has ${n.toLocaleString()} points (max 20,000). Use a bigger step.`);
+    const vals = new Float64Array(n);
+    for (let k = 0; k < n; k++) vals[k] = start + k * step;
+    return vals;
+  }
+
+  /**
+   * DC sweep: re-solve the DC operating point while a DC source steps through values
+   * (the previous point is the starting guess for the next — fast and robust for transistor
+   * curves). An optional second source is stepped in an outer loop, giving a family of curves.
+   *   inner: { el, values }   outer: { el, values } | null
+   * Returns { x, outer, runs: [{ V, I, IB }], nn, ne } with V[k·nn + node] etc. per run.
+   */
+  function dcSweep(netlist, { inner, outer = null }) {
+    const n = inner.values.length, nOuter = outer ? outer.values.length : 1;
+    if (n * nOuter > 50000) throw new CircuitError('The two sweeps together have too many points (max 50,000).');
+    const acOpen = acSourcesToOpen(netlist);
+    const nonlin = netlist.elements.filter((el) => el.def.nonlinear);
+    const nn = netlist.numNodes, ne = netlist.elements.length;
+    const runs = [];
+    let state = freshState(netlist);
+    for (let o = 0; o < nOuter; o++) {
+      const override = new Map();
+      if (outer) override.set(outer.el.comp, outer.values[o]);
+      const V = new Float64Array(n * nn), I = new Float64Array(n * ne), IB = new Float64Array(n * ne);
+      for (let k = 0; k < n; k++) {
+        override.set(inner.el.comp, inner.values[k]);
+        const an = { kind: 'dc', acOpen, override };
+        let f = nonlin.length ? newton(netlist, an, state, nonlin, MAX_NEWTON) : solveFrame(netlist, an, state);
+        if (!f) { // hard point: restart from scratch with source stepping
+          state = freshState(netlist);
+          f = solveOP(netlist, acOpen, state, { override }).frame;
+        }
+        V.set(f.v, k * nn);
+        I.set(f.i, k * ne);
+        for (const el of netlist.elements) if (f.ti[el.index].length === 3) IB[k * ne + el.index] = f.ti[el.index][1];
+      }
+      runs.push({ V, I, IB });
+    }
+    return { kind: 'dcsweep', x: inner.values, outer: outer ? outer.values : null, runs, nn, ne };
   }
 
   /**
@@ -438,7 +486,7 @@
 
   /**
    * AC sweep. Solves the DC operating point, linearises every nonlinear part around it, then
-   * solves the complex small-signal circuit at each frequency. Every AC sine source drives with
+   * solves the complex small-signal circuit at each frequency. Every VAC source drives with
    * its amplitude at 0° (its own frequency setting is ignored — the sweep sets the frequency);
    * DC voltage sources are AC shorts and DC current sources AC opens.
    * Returns complex node voltages V[k·nn+n] (Vre/Vim), main part currents (Ire/Iim) and the
@@ -451,8 +499,8 @@
     const drivers = netlist.elements.filter((el) => el.comp.type === 'acsource' && !acOpen.has(el));
     if (!drivers.length) {
       throw new CircuitError(acOpen.size
-        ? 'Every AC sine source is in parallel with a DC voltage source (an AC short), so none can drive the circuit.'
-        : 'AC analysis needs at least one AC sine source (VSIN) to drive the circuit.');
+        ? 'Every VAC source is in parallel with a DC voltage source (an AC short), so none can drive the circuit.'
+        : 'AC analysis needs at least one VAC source (shortcut VAC) to drive the circuit.');
     }
     const state = freshState(netlist);
     solveOP(netlist, acOpenDC, state); // operating point for linearising transistors and diodes
@@ -503,6 +551,7 @@
     switch (opts.kind) {
       case 'dc': return dcOperatingPoint(netlist);
       case 'tran': return transient(netlist, opts);
+      case 'dcsweep': return dcSweep(netlist, opts);
       case 'ac': return acSweep(netlist, opts);
       default: throw new CircuitError('Unknown analysis: ' + opts.kind);
     }
@@ -511,7 +560,7 @@
   CS.solver = {
     CircuitError, solveLinear, MNASystem, solveFrame,
     dcOperatingPoint, transient, estimateTimeScale, acSweep, runAnalysis, acSourcesToOpen,
-    ComplexMNA, solveComplex, sweepFrequencies,
+    ComplexMNA, solveComplex, sweepFrequencies, dcSweep, sweepValues,
     GMIN, MAX_STEPS,
   };
 })(window.CS = window.CS || {});
